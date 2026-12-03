@@ -20,7 +20,7 @@ class BookingService
         private readonly PricingService $pricingService,
     ) {}
 
-    public function createBooking(
+    public function create(
         User $user,
         Field|int $field,
         string $bookingDate,

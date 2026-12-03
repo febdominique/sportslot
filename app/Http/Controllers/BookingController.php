@@ -2,10 +2,12 @@
 
 namespace App\Http\Controllers;
 
+use App\Exceptions\SlotNotAvailableException;
 use App\Http\Requests\StoreBookingRequest;
 use App\Models\Booking;
 use App\Services\BookingService;
 use App\Services\InvoiceService;
+use Illuminate\Http\JsonResponse;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Illuminate\Http\Response;
@@ -27,18 +29,23 @@ class BookingController extends Controller
         ]);
     }
 
-    public function store(StoreBookingRequest $request, BookingService $bookingService): RedirectResponse
+    public function store(StoreBookingRequest $request, BookingService $bookingService): RedirectResponse|JsonResponse
     {
         $data = $request->validated();
+        [$startTime, $endTime] = $request->timeRange();
 
-        $booking = $bookingService->createBooking(
-            $request->user(),
-            (int) $data['field_id'],
-            $data['booking_date'],
-            $data['start_time'],
-            $data['end_time'],
-            $data['notes'] ?? null,
-        );
+        try {
+            $booking = $bookingService->create(
+                $request->user(),
+                (int) $data['field_id'],
+                $data['booking_date'],
+                $startTime,
+                $endTime,
+                $data['notes'] ?? null,
+            );
+        } catch (SlotNotAvailableException $exception) {
+            return $exception->render($request);
+        }
 
         return redirect()
             ->route('bookings.show', $booking)
