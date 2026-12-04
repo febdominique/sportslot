@@ -23,6 +23,7 @@ function buildMidtransPayload(
 ): array {
     $serverKey = 'SB-Mid-server-test-key';
     config()->set('midtrans.server_key', $serverKey);
+    config()->set('midtrans.signature_key', $serverKey);
 
     $grossAmount = (string) $payment->gross_amount.'.00';
     $signature = hash('sha512', $payment->order_id.$statusCode.$grossAmount.$serverKey);
@@ -86,6 +87,7 @@ it('rejects Midtrans webhook with invalid, tampered, or missing server key signa
     // Empty server key configured
     $validPayload = buildMidtransPayload($payment, 'settlement');
     config()->set('midtrans.server_key', '');
+    config()->set('midtrans.signature_key', '');
     $this->postJson(route('midtrans.notification'), $validPayload)->assertForbidden();
 
     expect($booking->fresh()->status)->toBe(BookingStatus::Pending)

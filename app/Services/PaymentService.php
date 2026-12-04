@@ -131,10 +131,10 @@ class PaymentService
             'payment_type' => $payload['payment_type'] ?? null,
         ]);
 
-        $serverKey = (string) config('midtrans.server_key');
-        $expectedSignature = hash('sha512', $orderId.$statusCode.$grossAmount.$serverKey);
+        $signatureSecret = (string) (config('midtrans.signature_key') ?: config('midtrans.server_key'));
+        $expectedSignature = hash('sha512', $orderId.$statusCode.$grossAmount.$signatureSecret);
 
-        if ($serverKey === '' || $signatureKey === '' || ! hash_equals($expectedSignature, $signatureKey)) {
+        if ($signatureSecret === '' || $signatureKey === '' || ! hash_equals($expectedSignature, $signatureKey)) {
             Log::warning('Midtrans webhook rejected: invalid signature', ['order_id' => $orderId]);
 
             throw new InvalidSignatureException('Signature webhook tidak valid.');

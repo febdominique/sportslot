@@ -15,6 +15,7 @@ afterEach(function () {
 it('sends PaymentConfirmed notification once on settlement and ignores duplicate webhooks', function () {
     Notification::fake();
     config()->set('midtrans.server_key', 'SB-Mid-server-test-key');
+    config()->set('midtrans.signature_key', null);
 
     $customer = User::factory()->customer()->create();
     $booking = Booking::factory()->pending()->for($customer)->create(['total_price' => 150000]);
