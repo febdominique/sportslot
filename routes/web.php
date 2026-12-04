@@ -1,5 +1,8 @@
 <?php
 
+use App\Http\Controllers\Admin\BlockedSlotController;
+use App\Http\Controllers\Admin\FieldController;
+use App\Http\Controllers\Admin\FieldPriceController;
 use App\Http\Controllers\ProfileController;
 use App\Models\Booking;
 use Illuminate\Http\Request;
@@ -41,13 +44,13 @@ Route::middleware(['auth', 'role:admin'])
             return view('admin.dashboard');
         })->name('dashboard');
 
-        Route::get('/fields', function () {
-            return view('admin.dashboard', ['section' => 'Kelola Lapangan']);
-        })->name('fields.index');
+        Route::resource('fields', FieldController::class)->except(['show']);
+        Route::patch('/fields/{field}/toggle', [FieldController::class, 'toggle'])->name('fields.toggle');
 
-        Route::get('/blocked-slots', function () {
-            return view('admin.dashboard', ['section' => 'Blokir Slot']);
-        })->name('blocked-slots.index');
+        Route::resource('fields.prices', FieldPriceController::class)
+            ->only(['index', 'store', 'update', 'destroy']);
+
+        Route::resource('blocked-slots', BlockedSlotController::class)->except(['show']);
 
         Route::get('/bookings', function () {
             return view('admin.dashboard', ['section' => 'Kelola Booking']);
