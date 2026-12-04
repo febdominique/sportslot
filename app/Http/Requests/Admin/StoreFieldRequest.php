@@ -23,8 +23,8 @@ class StoreFieldRequest extends FormRequest
             'sport_type' => ['required', Rule::in(SportType::values())],
             'description' => ['nullable', 'string', 'max:2000'],
             'image' => ['nullable', 'image', 'mimes:jpg,jpeg,png,webp', 'max:2048'],
-            'open_time' => ['required', 'date_format:H:i,H:i:s'],
-            'close_time' => ['required', 'date_format:H:i,H:i:s', 'after:open_time'],
+            'open_time' => ['required', 'date_format:H:i,H:i:s', 'regex:/^\d{2}:00(:00)?$/'],
+            'close_time' => ['required', 'date_format:H:i,H:i:s', 'regex:/^\d{2}:00(:00)?$/', 'after:open_time'],
             'is_active' => ['nullable', 'boolean'],
         ];
     }
@@ -44,8 +44,10 @@ class StoreFieldRequest extends FormRequest
             'image.max' => 'Ukuran gambar maksimal 2 MB.',
             'open_time.required' => 'Jam buka wajib diisi.',
             'open_time.date_format' => 'Format jam buka harus JJ:MM.',
+            'open_time.regex' => 'Jam buka harus menggunakan jam bulat (menit 00).',
             'close_time.required' => 'Jam tutup wajib diisi.',
             'close_time.date_format' => 'Format jam tutup harus JJ:MM.',
+            'close_time.regex' => 'Jam tutup harus menggunakan jam bulat (menit 00).',
             'close_time.after' => 'Jam tutup harus lebih besar dari jam buka.',
         ];
     }

@@ -21,9 +21,9 @@ class StoreBlockedSlotRequest extends FormRequest
     {
         return [
             'field_id' => ['required', 'integer', 'exists:fields,id'],
-            'date' => ['required', 'date'],
-            'start_time' => ['required', 'date_format:H:i,H:i:s'],
-            'end_time' => ['required', 'date_format:H:i,H:i:s', 'after:start_time'],
+            'date' => ['required', 'date_format:Y-m-d'],
+            'start_time' => ['required', 'date_format:H:i,H:i:s', 'regex:/^\d{2}:00(:00)?$/'],
+            'end_time' => ['required', 'date_format:H:i,H:i:s', 'regex:/^\d{2}:00(:00)?$/', 'after:start_time'],
             'reason' => ['required', 'string', 'max:255'],
         ];
     }
@@ -37,11 +37,13 @@ class StoreBlockedSlotRequest extends FormRequest
             'field_id.required' => 'Lapangan wajib dipilih.',
             'field_id.exists' => 'Lapangan yang dipilih tidak ditemukan.',
             'date.required' => 'Tanggal blokir wajib diisi.',
-            'date.date' => 'Format tanggal tidak valid.',
+            'date.date_format' => 'Format tanggal harus YYYY-MM-DD.',
             'start_time.required' => 'Jam mulai wajib diisi.',
             'start_time.date_format' => 'Format jam mulai harus JJ:MM.',
+            'start_time.regex' => 'Jam mulai harus menggunakan jam bulat (menit 00).',
             'end_time.required' => 'Jam selesai wajib diisi.',
             'end_time.date_format' => 'Format jam selesai harus JJ:MM.',
+            'end_time.regex' => 'Jam selesai harus menggunakan jam bulat (menit 00).',
             'end_time.after' => 'Jam selesai harus lebih besar dari jam mulai.',
             'reason.required' => 'Alasan pemblokiran wajib diisi.',
             'reason.max' => 'Alasan pemblokiran maksimal 255 karakter.',

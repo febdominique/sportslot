@@ -96,6 +96,38 @@ test('field price form validates required fields, time order, and minimum price'
         ->assertSessionHasErrors(['day_type', 'end_time', 'price']);
 });
 
+test('field price creation and update reject non-round hours', function () {
+    $admin = User::factory()->admin()->create();
+    $field = Field::factory()->create();
+    $price = FieldPrice::factory()->for($field)->weekday()->create([
+        'start_time' => '08:00:00',
+        'end_time' => '12:00:00',
+        'price' => 100000,
+    ]);
+
+    $this->actingAs($admin)
+        ->from(route('admin.fields.prices.index', $field))
+        ->post(route('admin.fields.prices.store', $field), [
+            'day_type' => DayType::Weekday->value,
+            'start_time' => '12:30',
+            'end_time' => '15:45',
+            'price' => 120000,
+        ])
+        ->assertRedirect(route('admin.fields.prices.index', $field))
+        ->assertSessionHasErrors(['start_time', 'end_time']);
+
+    $this->actingAs($admin)
+        ->from(route('admin.fields.prices.index', $field))
+        ->put(route('admin.fields.prices.update', [$field, $price]), [
+            'day_type' => DayType::Weekday->value,
+            'start_time' => '08:15:00',
+            'end_time' => '12:00:10',
+            'price' => 100000,
+        ])
+        ->assertRedirect(route('admin.fields.prices.index', $field))
+        ->assertSessionHasErrors(['start_time', 'end_time']);
+});
+
 test('admin can update and delete field price while preventing update overlap', function () {
     $admin = User::factory()->admin()->create();
     $field = Field::factory()->create();

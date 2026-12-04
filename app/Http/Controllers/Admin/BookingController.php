@@ -66,8 +66,16 @@ class BookingController extends Controller
             'payments' => fn ($query) => $query->latest('id'),
         ]);
 
+        $timezone = config('app.timezone', 'Asia/Jakarta');
+        $canMarkCompleted = $booking->status->canTransitionTo(BookingStatus::Completed)
+            && (
+                $booking->booking_date === null
+                || Carbon::parse($booking->booking_date->toDateString().' '.$booking->end_time, $timezone)->lte(now($timezone))
+            );
+
         return view('admin.bookings.show', [
             'booking' => $booking,
+            'canMarkCompleted' => $canMarkCompleted,
         ]);
     }
 
@@ -87,11 +95,29 @@ class BookingController extends Controller
                     ->with('error', $exception->getMessage());
             }
         } else {
-            $updated = DB::transaction(function () use ($booking, $target): bool {
+            $timezone = config('app.timezone', 'Asia/Jakarta');
+            $now = now($timezone);
+
+            $errorMessage = DB::transaction(function () use ($booking, $target, $timezone, $now): ?string {
                 $locked = Booking::query()->lockForUpdate()->findOrFail($booking->id);
 
                 if (! $locked->status->canTransitionTo($target)) {
-                    return false;
+                    return 'Status booking tidak dapat diubah karena sudah berubah sebelumnya.';
+                }
+
+                if (
+                    $locked->status === BookingStatus::Paid
+                    && $target === BookingStatus::Completed
+                    && $locked->booking_date !== null
+                ) {
+                    $endAt = Carbon::parse(
+                        $locked->booking_date->toDateString().' '.$locked->end_time,
+                        $timezone
+                    );
+
+                    if ($endAt->gt($now)) {
+                        return 'Booking belum dapat ditandai selesai sebelum waktu selesai jadwal terlewati.';
+                    }
                 }
 
                 $locked->update(['status' => $target]);
@@ -99,13 +125,13 @@ class BookingController extends Controller
                     $locked->releaseSlots();
                 }
 
-                return true;
+                return null;
             });
 
-            if (! $updated) {
+            if ($errorMessage !== null) {
                 return redirect()
                     ->route('admin.bookings.show', $booking)
-                    ->with('error', 'Status booking tidak dapat diubah karena sudah berubah sebelumnya.');
+                    ->with('error', $errorMessage);
             }
         }
 
@@ -158,11 +184,31 @@ class BookingController extends Controller
         $data = $request->validated();
         $fieldId = (int) $data['field_id'];
         $date = (string) $data['date'];
-        $startTime = Carbon::parse($data['start_time'])->format('H:i:s');
-        $endTime = Carbon::parse($data['end_time'])->format('H:i:s');
+        $timezone = config('app.timezone', 'Asia/Jakarta');
+        $now = now($timezone);
+        $today = $now->copy()->startOfDay();
+        $startAt = Carbon::parse($date.' '.$data['start_time'], $timezone);
+        $startTime = $startAt->format('H:i:s');
+        $endTime = Carbon::parse($date.' '.$data['end_time'], $timezone)->format('H:i:s');
 
-        $created = DB::transaction(function () use ($request, $data, $fieldId, $date, $startTime, $endTime): bool {
-            Field::query()->lockForUpdate()->findOrFail($fieldId);
+        $error = DB::transaction(function () use ($request, $data, $fieldId, $date, $timezone, $now, $today, $startAt, $startTime, $endTime): ?array {
+            $lockedField = Field::query()->lockForUpdate()->findOrFail($fieldId);
+
+            if (! $lockedField->is_active) {
+                return ['field_id', 'Lapangan sedang tidak aktif.'];
+            }
+
+            if (Carbon::parse($date, $timezone)->lt($today)) {
+                return ['date', 'Tanggal walk-in tidak boleh di masa lalu.'];
+            }
+
+            if ($startTime < $lockedField->open_time || $endTime > $lockedField->close_time) {
+                return ['start_time', 'Jam yang dipilih berada di luar jam operasional lapangan.'];
+            }
+
+            if ($startAt->lte($now)) {
+                return ['start_time', 'Slot waktu yang sudah lewat tidak dapat dicatat.'];
+            }
 
             $hasBlockedOverlap = BlockedSlot::query()
                 ->where('field_id', $fieldId)
@@ -176,7 +222,7 @@ class BookingController extends Controller
                 ->exists();
 
             if ($hasBlockedOverlap || $hasBookingOverlap) {
-                return false;
+                return ['start_time', 'Slot sudah terisi atau diblokir oleh transaksi lain.'];
             }
 
             BlockedSlot::query()->create([
@@ -188,12 +234,12 @@ class BookingController extends Controller
                 'created_by' => $request->user()->id,
             ]);
 
-            return true;
+            return null;
         });
 
-        if (! $created) {
+        if ($error !== null) {
             return back()
-                ->withErrors(['start_time' => 'Slot sudah terisi atau diblokir oleh transaksi lain.'])
+                ->withErrors([$error[0] => $error[1]])
                 ->withInput();
         }
 

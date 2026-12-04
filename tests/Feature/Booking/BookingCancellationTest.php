@@ -30,6 +30,7 @@ it('allows customer to cancel own pending booking anytime and marks pending paym
 
     expect($booking->fresh()->status)->toBe(BookingStatus::Cancelled)
         ->and($booking->fresh()->cancelled_at)->not->toBeNull()
+        ->and($booking->fresh()->needs_review)->toBeFalse()
         ->and($payment->fresh()->status)->toBe(PaymentStatus::Failed);
 });
 
@@ -44,12 +45,14 @@ it('allows customer to cancel paid booking more than 24 hours before start and d
         'start_time' => '11:00:00',
         'end_time' => '12:00:00',
     ]);
+    Payment::factory()->settlement()->for($allowedPaid)->create();
 
     $tooLatePaid = Booking::factory()->paid()->for($customer)->create([
         'booking_date' => '2026-11-26',
         'start_time' => '09:00:00',
         'end_time' => '10:00:00',
     ]);
+    Payment::factory()->settlement()->for($tooLatePaid)->create();
 
     $this->actingAs($customer)
         ->post(route('bookings.cancel', $allowedPaid))
@@ -60,7 +63,9 @@ it('allows customer to cancel paid booking more than 24 hours before start and d
         ->assertForbidden();
 
     expect($allowedPaid->fresh()->status)->toBe(BookingStatus::Cancelled)
-        ->and($tooLatePaid->fresh()->status)->toBe(BookingStatus::Paid);
+        ->and($allowedPaid->fresh()->needs_review)->toBeTrue()
+        ->and($tooLatePaid->fresh()->status)->toBe(BookingStatus::Paid)
+        ->and($tooLatePaid->fresh()->needs_review)->toBeFalse();
 });
 
 it('forbids another customer from cancelling someone else booking', function () {

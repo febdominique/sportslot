@@ -7,7 +7,7 @@
         @if ($metrics['needs_review_bookings']->isNotEmpty())
             <div class="rounded-xl border border-rose-200 bg-rose-50 p-4 text-sm text-rose-900">
                 <div class="font-semibold">
-                    Perhatian: {{ $metrics['needs_review_bookings']->count() }} booking memerlukan review manual (late settlement)
+                    Perhatian: {{ $metrics['needs_review_bookings']->count() }} booking memerlukan review manual (late settlement / refund)
                 </div>
                 <ul class="mt-2 space-y-1 text-xs">
                     @foreach ($metrics['needs_review_bookings'] as $reviewBooking)

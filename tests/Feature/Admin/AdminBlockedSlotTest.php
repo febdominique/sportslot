@@ -93,4 +93,28 @@ test('blocked slot validates required reason, valid time range, and rejects over
         ])
         ->assertRedirect(route('admin.blocked-slots.create'))
         ->assertSessionHasErrors('start_time');
+
+    $this->actingAs($admin)
+        ->from(route('admin.blocked-slots.create'))
+        ->post(route('admin.blocked-slots.store'), [
+            'field_id' => $field->id,
+            'date' => '11-12-2026',
+            'start_time' => '13:00',
+            'end_time' => '15:00',
+            'reason' => 'Format tanggal salah',
+        ])
+        ->assertRedirect(route('admin.blocked-slots.create'))
+        ->assertSessionHasErrors('date');
+
+    $this->actingAs($admin)
+        ->from(route('admin.blocked-slots.create'))
+        ->post(route('admin.blocked-slots.store'), [
+            'field_id' => $field->id,
+            'date' => '2026-12-12',
+            'start_time' => '13:30',
+            'end_time' => '15:15',
+            'reason' => 'Menit tidak bulat',
+        ])
+        ->assertRedirect(route('admin.blocked-slots.create'))
+        ->assertSessionHasErrors(['start_time', 'end_time']);
 });

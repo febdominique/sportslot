@@ -23,8 +23,8 @@ class StoreFieldPriceRequest extends FormRequest
     {
         return [
             'day_type' => ['required', Rule::in(DayType::values())],
-            'start_time' => ['required', 'date_format:H:i,H:i:s'],
-            'end_time' => ['required', 'date_format:H:i,H:i:s', 'after:start_time'],
+            'start_time' => ['required', 'date_format:H:i,H:i:s', 'regex:/^\d{2}:00(:00)?$/'],
+            'end_time' => ['required', 'date_format:H:i,H:i:s', 'regex:/^\d{2}:00(:00)?$/', 'after:start_time'],
             'price' => ['required', 'integer', 'min:1000'],
         ];
     }
@@ -39,8 +39,10 @@ class StoreFieldPriceRequest extends FormRequest
             'day_type.in' => 'Tipe hari tidak valid.',
             'start_time.required' => 'Jam mulai wajib diisi.',
             'start_time.date_format' => 'Format jam mulai harus JJ:MM.',
+            'start_time.regex' => 'Jam mulai harus menggunakan jam bulat (menit 00).',
             'end_time.required' => 'Jam selesai wajib diisi.',
             'end_time.date_format' => 'Format jam selesai harus JJ:MM.',
+            'end_time.regex' => 'Jam selesai harus menggunakan jam bulat (menit 00).',
             'end_time.after' => 'Jam selesai harus lebih besar dari jam mulai.',
             'price.required' => 'Harga per jam wajib diisi.',
             'price.integer' => 'Harga harus berupa angka bulat.',

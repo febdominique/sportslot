@@ -150,15 +150,25 @@ class BookingService
             }
 
             $previousStatus = $lockedBooking->status->value;
+            $hasSettledPayment = $lockedBooking->payments()
+                ->where('status', PaymentStatus::Settlement->value)
+                ->exists();
+            $needsRefundReview = $lockedBooking->status === BookingStatus::Paid || $hasSettledPayment;
             $pendingOrderIds = $lockedBooking->payments()
                 ->where('status', PaymentStatus::Pending->value)
                 ->pluck('order_id')
                 ->all();
 
-            $lockedBooking->update([
+            $updateAttributes = [
                 'status' => BookingStatus::Cancelled,
                 'cancelled_at' => $now,
-            ]);
+            ];
+
+            if ($needsRefundReview) {
+                $updateAttributes['needs_review'] = true;
+            }
+
+            $lockedBooking->update($updateAttributes);
             $lockedBooking->releaseSlots();
 
             $lockedBooking->payments()
@@ -168,6 +178,7 @@ class BookingService
             Log::info('Booking cancelled', [
                 'booking_code' => $lockedBooking->booking_code,
                 'previous_status' => $previousStatus,
+                'needs_review' => (bool) $lockedBooking->needs_review,
                 'actor_id' => $actor->id,
                 'actor_role' => $actor->role?->value,
             ]);

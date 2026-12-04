@@ -87,6 +87,35 @@ test('field creation validates required fields and operational hours', function 
         ->assertSessionHasErrors(['name', 'sport_type', 'close_time']);
 });
 
+test('field creation and update reject non-round operational hours', function () {
+    $admin = User::factory()->admin()->create();
+    $field = Field::factory()->create();
+
+    $this->actingAs($admin)
+        ->from(route('admin.fields.create'))
+        ->post(route('admin.fields.store'), [
+            'name' => 'Lapangan Non Bulat',
+            'sport_type' => SportType::Futsal->value,
+            'open_time' => '08:30',
+            'close_time' => '22:15',
+            'is_active' => '1',
+        ])
+        ->assertRedirect(route('admin.fields.create'))
+        ->assertSessionHasErrors(['open_time', 'close_time']);
+
+    $this->actingAs($admin)
+        ->from(route('admin.fields.edit', $field))
+        ->put(route('admin.fields.update', $field), [
+            'name' => $field->name,
+            'sport_type' => $field->sport_type->value,
+            'open_time' => '08:00:30',
+            'close_time' => '22:45:00',
+            'is_active' => '1',
+        ])
+        ->assertRedirect(route('admin.fields.edit', $field))
+        ->assertSessionHasErrors(['open_time', 'close_time']);
+});
+
 test('admin can update field, replace image, and toggle active status', function () {
     Storage::fake('public');
     $admin = User::factory()->admin()->create();

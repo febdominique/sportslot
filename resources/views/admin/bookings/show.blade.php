@@ -96,15 +96,25 @@
                     @endif
 
                     @if ($booking->status->canTransitionTo(\App\Enums\BookingStatus::Completed))
-                        <form method="POST" action="{{ route('admin.bookings.status', $booking) }}">
-                            @csrf
-                            @method('PATCH')
-                            <input type="hidden" name="status" value="completed">
-                            <button type="submit"
-                                class="w-full rounded-lg bg-sky-600 px-4 py-2.5 text-sm font-semibold text-white hover:bg-sky-700">
-                                Tandai Selesai
-                            </button>
-                        </form>
+                        @if ($canMarkCompleted)
+                            <form method="POST" action="{{ route('admin.bookings.status', $booking) }}">
+                                @csrf
+                                @method('PATCH')
+                                <input type="hidden" name="status" value="completed">
+                                <button type="submit"
+                                    class="w-full rounded-lg bg-sky-600 px-4 py-2.5 text-sm font-semibold text-white hover:bg-sky-700">
+                                    Tandai Selesai
+                                </button>
+                            </form>
+                        @else
+                            <div class="space-y-1">
+                                <button type="button" disabled
+                                    class="w-full cursor-not-allowed rounded-lg bg-sky-600/50 px-4 py-2.5 text-sm font-semibold text-white">
+                                    Tandai Selesai
+                                </button>
+                                <p class="text-[11px] text-slate-500">Tersedia setelah jadwal main selesai.</p>
+                            </div>
+                        @endif
                     @endif
 
                     @if ($booking->status->canTransitionTo(\App\Enums\BookingStatus::Cancelled))
