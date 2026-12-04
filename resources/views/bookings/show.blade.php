@@ -98,9 +98,16 @@
                 @can('pay', $booking)
                     <button type="button" id="pay-now-btn"
                         data-pay-url="{{ route('bookings.pay', $booking) }}"
+                        data-finish-url="{{ route('payments.finish') }}"
+                        data-unfinish-url="{{ route('payments.unfinish') }}"
+                        data-error-url="{{ route('payments.error') }}"
                         class="w-full rounded-lg bg-emerald-600 px-4 py-2.5 text-sm font-semibold text-white hover:bg-emerald-700 disabled:cursor-not-allowed disabled:opacity-60">
                         Bayar Sekarang
                     </button>
+                    <a href="{{ route('bookings.pay.show', $booking) }}"
+                       class="block w-full rounded-lg border border-emerald-300 bg-white px-4 py-2 text-center text-xs font-semibold text-emerald-700 hover:bg-emerald-50">
+                        Buka Halaman Pembayaran
+                    </a>
                     <p id="payment-error" class="hidden rounded-lg bg-rose-50 p-2.5 text-xs text-rose-700"></p>
                 @endcan
 
@@ -160,14 +167,17 @@
                             throw new Error('Midtrans Snap belum siap. Periksa koneksi atau konfigurasi client key.');
                         }
 
+                        const orderQuery = data.order_id ? `?order_id=${encodeURIComponent(data.order_id)}` : '';
+
                         window.snap.pay(data.snap_token, {
-                            onSuccess: () => window.location.reload(),
-                            onPending: () => window.location.reload(),
+                            onSuccess: () => {
+                                window.location.href = `${payBtn.dataset.finishUrl}${orderQuery}`;
+                            },
+                            onPending: () => {
+                                window.location.href = `${payBtn.dataset.unfinishUrl}${orderQuery}`;
+                            },
                             onError: () => {
-                                errorEl.textContent = 'Pembayaran gagal diproses. Silakan coba lagi.';
-                                errorEl.classList.remove('hidden');
-                                payBtn.disabled = false;
-                                payBtn.textContent = originalText;
+                                window.location.href = `${payBtn.dataset.errorUrl}${orderQuery}`;
                             },
                             onClose: () => {
                                 payBtn.disabled = false;

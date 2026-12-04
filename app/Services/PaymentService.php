@@ -8,12 +8,15 @@ use App\Exceptions\InvalidSignatureException;
 use App\Models\Booking;
 use App\Models\Payment;
 use App\Notifications\PaymentConfirmed;
+use Illuminate\Database\Eloquent\ModelNotFoundException;
 use Illuminate\Support\Facades\DB;
-use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Str;
 use InvalidArgumentException;
+use Midtrans\Config as MidtransConfig;
+use Midtrans\Snap;
 use RuntimeException;
+use Throwable;
 
 class PaymentService
 {
@@ -66,17 +69,29 @@ class PaymentService
                 'unit' => 'minutes',
                 'duration' => $remainingMinutes,
             ],
+            'callbacks' => [
+                'finish' => route('payments.finish'),
+                'unfinish' => route('payments.unfinish'),
+                'error' => route('payments.error'),
+            ],
         ];
 
-        $response = Http::withBasicAuth((string) config('midtrans.server_key'), '')
-            ->acceptJson()
-            ->post((string) config('midtrans.snap_url'), $payload);
-
-        if ($response->failed() || empty($response->json('token'))) {
+        try {
+            $response = $this->requestSnapTransaction($payload);
+        } catch (Throwable $exception) {
             Log::warning('Midtrans Snap token creation failed', [
                 'booking_code' => $booking->booking_code,
                 'order_id' => $orderId,
-                'status' => $response->status(),
+                'error' => $exception->getMessage(),
+            ]);
+
+            throw new RuntimeException('Gagal membuat sesi pembayaran Midtrans. Silakan coba lagi.', 0, $exception);
+        }
+
+        if (empty($response['token'])) {
+            Log::warning('Midtrans Snap token creation failed: empty token', [
+                'booking_code' => $booking->booking_code,
+                'order_id' => $orderId,
             ]);
 
             throw new RuntimeException('Gagal membuat sesi pembayaran Midtrans. Silakan coba lagi.');
@@ -85,10 +100,10 @@ class PaymentService
         $payment = Payment::query()->create([
             'booking_id' => $booking->id,
             'order_id' => $orderId,
-            'snap_token' => (string) $response->json('token'),
+            'snap_token' => (string) $response['token'],
             'gross_amount' => $booking->total_price,
             'status' => PaymentStatus::Pending,
-            'raw_response' => $response->json(),
+            'raw_response' => $response,
         ]);
 
         Log::info('Midtrans Snap token created', [
@@ -109,12 +124,17 @@ class PaymentService
         $grossAmount = (string) ($payload['gross_amount'] ?? '');
         $signatureKey = (string) ($payload['signature_key'] ?? '');
 
-        $expectedSignature = hash(
-            'sha512',
-            $orderId.$statusCode.$grossAmount.(string) config('midtrans.server_key')
-        );
+        Log::info('Midtrans webhook received', [
+            'order_id' => $orderId,
+            'transaction_status' => $payload['transaction_status'] ?? null,
+            'status_code' => $statusCode,
+            'payment_type' => $payload['payment_type'] ?? null,
+        ]);
 
-        if ($signatureKey === '' || ! hash_equals($expectedSignature, $signatureKey)) {
+        $serverKey = (string) config('midtrans.server_key');
+        $expectedSignature = hash('sha512', $orderId.$statusCode.$grossAmount.$serverKey);
+
+        if ($serverKey === '' || $signatureKey === '' || ! hash_equals($expectedSignature, $signatureKey)) {
             Log::warning('Midtrans webhook rejected: invalid signature', ['order_id' => $orderId]);
 
             throw new InvalidSignatureException('Signature webhook tidak valid.');
@@ -126,7 +146,14 @@ class PaymentService
         );
 
         return DB::transaction(function () use ($orderId, $payload, $targetStatus): Payment {
-            $payment = Payment::query()->where('order_id', $orderId)->lockForUpdate()->firstOrFail();
+            $payment = Payment::query()->where('order_id', $orderId)->lockForUpdate()->first();
+
+            if ($payment === null) {
+                Log::warning('Midtrans webhook ignored: payment not found', ['order_id' => $orderId]);
+
+                throw (new ModelNotFoundException)->setModel(Payment::class, [$orderId]);
+            }
+
             $booking = Booking::query()->lockForUpdate()->findOrFail($payment->booking_id);
 
             if ($targetStatus === null) {
@@ -139,6 +166,20 @@ class PaymentService
             }
 
             if ($payment->status === $targetStatus) {
+                if ($targetStatus === PaymentStatus::Pending) {
+                    $payment->update([
+                        'payment_type' => isset($payload['payment_type']) ? (string) $payload['payment_type'] : $payment->payment_type,
+                        'raw_response' => $payload,
+                    ]);
+
+                    Log::info('Midtrans webhook pending updated', [
+                        'order_id' => $orderId,
+                        'payment_type' => $payload['payment_type'] ?? null,
+                    ]);
+
+                    return $payment->fresh('booking');
+                }
+
                 Log::info('Midtrans webhook duplicate ignored', [
                     'order_id' => $orderId,
                     'status' => $targetStatus->value,
@@ -147,7 +188,12 @@ class PaymentService
                 return $payment;
             }
 
-            if (! $payment->status->canTransitionTo($targetStatus)) {
+            // Allow late settlement webhook to be recorded and flagged even if ExpirePendingBookings already marked payment expired.
+            $isLateSettlementOnExpiredBooking = $targetStatus === PaymentStatus::Settlement
+                && $payment->status === PaymentStatus::Expired
+                && in_array($booking->status, [BookingStatus::Expired, BookingStatus::Cancelled], true);
+
+            if (! $isLateSettlementOnExpiredBooking && ! $payment->status->canTransitionTo($targetStatus)) {
                 Log::warning('Midtrans webhook rejected: invalid status transition', [
                     'order_id' => $orderId,
                     'from' => $payment->status->value,
@@ -157,6 +203,7 @@ class PaymentService
                 return $payment;
             }
 
+            $previousStatus = $payment->status->value;
             $now = now(config('app.timezone', 'Asia/Jakarta'));
 
             $payment->update([
@@ -181,7 +228,9 @@ class PaymentService
                     Log::warning('Late settlement received for expired or cancelled booking', [
                         'booking_code' => $booking->booking_code,
                         'booking_status' => $booking->status->value,
+                        'previous_payment_status' => $previousStatus,
                         'order_id' => $orderId,
+                        'gross_amount' => $payment->gross_amount,
                     ]);
                 }
             } elseif ($targetStatus === PaymentStatus::Expired && $booking->status === BookingStatus::Pending) {
@@ -190,12 +239,38 @@ class PaymentService
 
             Log::info('Midtrans webhook processed', [
                 'order_id' => $orderId,
+                'from_status' => $previousStatus,
                 'payment_status' => $targetStatus->value,
                 'booking_code' => $booking->booking_code,
+                'booking_status' => $booking->status->value,
             ]);
 
             return $payment->fresh('booking');
         });
+    }
+
+    /**
+     * @param  array<string, mixed>  $payload
+     * @return array{token: string, redirect_url: string|null}
+     */
+    protected function requestSnapTransaction(array $payload): array
+    {
+        $serverKey = (string) config('midtrans.server_key');
+        if ($serverKey === '') {
+            throw new RuntimeException('Konfigurasi Midtrans server key belum diisi.');
+        }
+
+        MidtransConfig::$serverKey = $serverKey;
+        MidtransConfig::$isProduction = (bool) config('midtrans.is_production', false);
+        MidtransConfig::$isSanitized = (bool) config('midtrans.is_sanitized', true);
+        MidtransConfig::$is3ds = (bool) config('midtrans.is_3ds', true);
+
+        $result = Snap::createTransaction($payload);
+
+        return [
+            'token' => (string) ($result->token ?? ''),
+            'redirect_url' => isset($result->redirect_url) ? (string) $result->redirect_url : null,
+        ];
     }
 
     private function mapMidtransStatus(string $transactionStatus, string $fraudStatus): ?PaymentStatus

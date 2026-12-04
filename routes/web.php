@@ -35,9 +35,15 @@ Route::middleware('auth')->group(function () {
     Route::post('/bookings/{booking}/cancel', [BookingController::class, 'cancel'])
         ->middleware('can:cancel,booking')
         ->name('bookings.cancel');
+    Route::get('/bookings/{booking}/pay', [PaymentController::class, 'show'])
+        ->middleware('can:pay,booking')
+        ->name('bookings.pay.show');
     Route::post('/bookings/{booking}/pay', [PaymentController::class, 'pay'])
         ->middleware(['can:pay,booking', 'throttle:checkout'])
         ->name('bookings.pay');
+    Route::get('/payments/finish', [PaymentController::class, 'finish'])->name('payments.finish');
+    Route::get('/payments/unfinish', [PaymentController::class, 'unfinish'])->name('payments.unfinish');
+    Route::get('/payments/error', [PaymentController::class, 'error'])->name('payments.error');
     Route::get('/bookings/{booking}/invoice', [BookingController::class, 'invoice'])
         ->middleware('can:invoice,booking')
         ->name('bookings.invoice');
