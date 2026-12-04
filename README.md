@@ -50,7 +50,7 @@ php artisan storage:link
 npm install && npm run build
 ```
 
-Jalankan worker queue dan scheduler di terminal terpisah saat pengembangan:
+Jalankan worker queue dan scheduler di terminal terpisah saat pengembangan (lihat panduan lengkap Windows di [docs/AUTOMATION_WINDOWS.md](docs/AUTOMATION_WINDOWS.md)):
 
 ```bash
 php artisan queue:work

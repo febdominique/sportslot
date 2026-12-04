@@ -7,6 +7,7 @@ use App\Enums\PaymentStatus;
 use App\Exceptions\InvalidSignatureException;
 use App\Models\Booking;
 use App\Models\Payment;
+use App\Notifications\BookingExpired;
 use App\Notifications\PaymentConfirmed;
 use Illuminate\Database\Eloquent\ModelNotFoundException;
 use Illuminate\Support\Facades\DB;
@@ -235,6 +236,9 @@ class PaymentService
                 }
             } elseif ($targetStatus === PaymentStatus::Expired && $booking->status === BookingStatus::Pending) {
                 $booking->update(['status' => BookingStatus::Expired]);
+
+                $booking->loadMissing(['user', 'field']);
+                $booking->user->notify(new BookingExpired($booking));
             }
 
             Log::info('Midtrans webhook processed', [

@@ -32,12 +32,12 @@ class BookingExpired extends Notification implements ShouldQueue
 
         return (new MailMessage)
             ->subject('Booking Kedaluwarsa — '.$booking->booking_code)
-            ->greeting('Halo, '.$notifiable->name)
-            ->line('Booking Anda telah kedaluwarsa karena melewati batas waktu pembayaran 15 menit.')
-            ->line('Kode Booking: '.$booking->booking_code)
-            ->line('Lapangan: '.$booking->field->name)
-            ->line('Jadwal: '.$booking->booking_date->format('d M Y').' ('.substr($booking->start_time, 0, 5).'–'.substr($booking->end_time, 0, 5).' WIB)')
-            ->action('Cari Jadwal Lain', route('fields.index'))
-            ->line('Slot telah dilepas kembali agar dapat dipesan.');
+            ->markdown('mail.bookings.booking-expired', [
+                'customerName' => $notifiable->name,
+                'booking' => $booking,
+                'dateLabel' => $booking->booking_date->locale('id')->translatedFormat('d F Y'),
+                'timeRange' => substr($booking->start_time, 0, 5).'–'.substr($booking->end_time, 0, 5).' WIB',
+                'fieldsUrl' => route('fields.index'),
+            ]);
     }
 }

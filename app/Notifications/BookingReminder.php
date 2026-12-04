@@ -32,12 +32,12 @@ class BookingReminder extends Notification implements ShouldQueue
 
         return (new MailMessage)
             ->subject('Pengingat Jadwal Main — '.$booking->booking_code)
-            ->greeting('Halo, '.$notifiable->name.'!')
-            ->line('Jadwal main Anda akan dimulai dalam kurang dari 2 jam.')
-            ->line('Kode Booking: '.$booking->booking_code)
-            ->line('Lapangan: '.$booking->field->name)
-            ->line('Waktu: '.$booking->booking_date->format('d M Y').' ('.substr($booking->start_time, 0, 5).'–'.substr($booking->end_time, 0, 5).' WIB)')
-            ->action('Lihat Detail Booking', route('bookings.show', $booking))
-            ->line('Harap datang 10 menit sebelum jadwal dimulai.');
+            ->markdown('mail.bookings.booking-reminder', [
+                'customerName' => $notifiable->name,
+                'booking' => $booking,
+                'dateLabel' => $booking->booking_date->locale('id')->translatedFormat('d F Y'),
+                'timeRange' => substr($booking->start_time, 0, 5).'–'.substr($booking->end_time, 0, 5).' WIB',
+                'detailUrl' => route('bookings.show', $booking),
+            ]);
     }
 }

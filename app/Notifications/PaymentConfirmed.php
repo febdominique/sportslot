@@ -32,13 +32,13 @@ class PaymentConfirmed extends Notification implements ShouldQueue
 
         return (new MailMessage)
             ->subject('Pembayaran Dikonfirmasi — '.$booking->booking_code)
-            ->greeting('Halo, '.$notifiable->name.'!')
-            ->line('Pembayaran Anda untuk reservasi lapangan telah berhasil dikonfirmasi.')
-            ->line('Kode Booking: '.$booking->booking_code)
-            ->line('Lapangan: '.$booking->field->name)
-            ->line('Jadwal: '.$booking->booking_date->format('d M Y').' ('.substr($booking->start_time, 0, 5).'–'.substr($booking->end_time, 0, 5).' WIB)')
-            ->line('Total Dibayar: Rp '.number_format($booking->total_price, 0, ',', '.'))
-            ->action('Lihat Detail & Unduh Invoice', route('bookings.show', $booking))
-            ->line('Terima kasih telah menggunakan SportSlot.');
+            ->markdown('mail.bookings.payment-confirmed', [
+                'customerName' => $notifiable->name,
+                'booking' => $booking,
+                'dateLabel' => $booking->booking_date->locale('id')->translatedFormat('d F Y'),
+                'timeRange' => substr($booking->start_time, 0, 5).'–'.substr($booking->end_time, 0, 5).' WIB',
+                'formattedTotal' => 'Rp '.number_format($booking->total_price, 0, ',', '.'),
+                'detailUrl' => route('bookings.show', $booking),
+            ]);
     }
 }

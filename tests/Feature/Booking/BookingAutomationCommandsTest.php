@@ -35,12 +35,38 @@ it('sends booking reminder once within 2 hours before start time', function () {
         'reminder_sent_at' => null,
     ]);
 
+    // Already started / passed -> should not receive reminder
+    $started = Booking::factory()->paid()->for($customer)->create([
+        'booking_date' => '2026-11-28',
+        'start_time' => '14:00:00',
+        'end_time' => '15:00:00',
+        'reminder_sent_at' => null,
+    ]);
+
+    // Non-paid statuses within 2h -> should not receive reminder
+    $pending = Booking::factory()->pending()->for($customer)->create([
+        'booking_date' => '2026-11-28',
+        'start_time' => '16:00:00',
+        'end_time' => '17:00:00',
+        'reminder_sent_at' => null,
+    ]);
+
+    $cancelled = Booking::factory()->cancelled()->for($customer)->create([
+        'booking_date' => '2026-11-28',
+        'start_time' => '16:00:00',
+        'end_time' => '17:00:00',
+        'reminder_sent_at' => null,
+    ]);
+
     $this->artisan('bookings:send-reminders')->assertSuccessful();
     $this->artisan('bookings:send-reminders')->assertSuccessful();
 
     Notification::assertSentToTimes($customer, BookingReminder::class, 1);
     expect($upcoming->fresh()->reminder_sent_at)->not->toBeNull()
-        ->and($later->fresh()->reminder_sent_at)->toBeNull();
+        ->and($later->fresh()->reminder_sent_at)->toBeNull()
+        ->and($started->fresh()->reminder_sent_at)->toBeNull()
+        ->and($pending->fresh()->reminder_sent_at)->toBeNull()
+        ->and($cancelled->fresh()->reminder_sent_at)->toBeNull();
 });
 
 it('auto-completes paid bookings whose end time has passed', function () {
