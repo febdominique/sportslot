@@ -9,6 +9,7 @@ use App\Models\Field;
 use App\Models\FieldPrice;
 use Carbon\Carbon;
 use Illuminate\Http\RedirectResponse;
+use Illuminate\Support\Facades\DB;
 use Illuminate\View\View;
 
 class FieldPriceController extends Controller
@@ -30,13 +31,37 @@ class FieldPriceController extends Controller
     public function store(StoreFieldPriceRequest $request, Field $field): RedirectResponse
     {
         $data = $request->validated();
+        $dayType = DayType::from((string) $data['day_type']);
+        $startTime = Carbon::parse($data['start_time'])->format('H:i:s');
+        $endTime = Carbon::parse($data['end_time'])->format('H:i:s');
 
-        $field->prices()->create([
-            'day_type' => $data['day_type'],
-            'start_time' => Carbon::parse($data['start_time'])->format('H:i:s'),
-            'end_time' => Carbon::parse($data['end_time'])->format('H:i:s'),
-            'price' => (int) $data['price'],
-        ]);
+        $saved = DB::transaction(function () use ($field, $dayType, $startTime, $endTime, $data): bool {
+            $lockedField = Field::query()->lockForUpdate()->findOrFail($field->id);
+
+            $hasOverlap = $lockedField->prices()
+                ->forDayType($dayType)
+                ->overlappingTime($startTime, $endTime)
+                ->exists();
+
+            if ($hasOverlap) {
+                return false;
+            }
+
+            $lockedField->prices()->create([
+                'day_type' => $dayType,
+                'start_time' => $startTime,
+                'end_time' => $endTime,
+                'price' => (int) $data['price'],
+            ]);
+
+            return true;
+        });
+
+        if (! $saved) {
+            return back()
+                ->withErrors(['start_time' => 'Rentang jam harga bertumpang tindih dengan tarif yang sudah ada untuk tipe hari ini.'])
+                ->withInput();
+        }
 
         return redirect()
             ->route('admin.fields.prices.index', $field)
@@ -48,13 +73,38 @@ class FieldPriceController extends Controller
         abort_if($price->field_id !== $field->id, 404);
 
         $data = $request->validated();
+        $dayType = DayType::from((string) $data['day_type']);
+        $startTime = Carbon::parse($data['start_time'])->format('H:i:s');
+        $endTime = Carbon::parse($data['end_time'])->format('H:i:s');
 
-        $price->update([
-            'day_type' => $data['day_type'],
-            'start_time' => Carbon::parse($data['start_time'])->format('H:i:s'),
-            'end_time' => Carbon::parse($data['end_time'])->format('H:i:s'),
-            'price' => (int) $data['price'],
-        ]);
+        $saved = DB::transaction(function () use ($field, $price, $dayType, $startTime, $endTime, $data): bool {
+            $lockedField = Field::query()->lockForUpdate()->findOrFail($field->id);
+
+            $hasOverlap = $lockedField->prices()
+                ->forDayType($dayType)
+                ->overlappingTime($startTime, $endTime)
+                ->whereKeyNot($price->id)
+                ->exists();
+
+            if ($hasOverlap) {
+                return false;
+            }
+
+            $price->update([
+                'day_type' => $dayType,
+                'start_time' => $startTime,
+                'end_time' => $endTime,
+                'price' => (int) $data['price'],
+            ]);
+
+            return true;
+        });
+
+        if (! $saved) {
+            return back()
+                ->withErrors(['start_time' => 'Rentang jam harga bertumpang tindih dengan tarif yang sudah ada untuk tipe hari ini.'])
+                ->withInput();
+        }
 
         return redirect()
             ->route('admin.fields.prices.index', $field)

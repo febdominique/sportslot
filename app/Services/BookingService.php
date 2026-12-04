@@ -7,10 +7,13 @@ use App\Enums\PaymentStatus;
 use App\Exceptions\SlotNotAvailableException;
 use App\Models\BlockedSlot;
 use App\Models\Booking;
+use App\Models\BookingSlot;
 use App\Models\Field;
 use App\Models\User;
 use Carbon\Carbon;
+use Illuminate\Database\UniqueConstraintViolationException;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Str;
 use InvalidArgumentException;
 
@@ -18,6 +21,7 @@ class BookingService
 {
     public function __construct(
         private readonly PricingService $pricingService,
+        private readonly PaymentService $paymentService,
     ) {}
 
     public function create(
@@ -76,6 +80,12 @@ class BookingService
                 throw new SlotNotAvailableException('Slot yang dipilih sedang diblokir oleh pengelola.');
             }
 
+            BookingSlot::query()
+                ->where('field_id', $lockedField->id)
+                ->where('booking_date', $dateString)
+                ->whereHas('booking', fn ($query) => $query->expiredPending($now))
+                ->delete();
+
             $hasConflict = Booking::query()
                 ->where('field_id', $lockedField->id)
                 ->holdingSlot($now)
@@ -105,6 +115,12 @@ class BookingService
                 'notes' => $notes !== null && trim($notes) !== '' ? trim($notes) : null,
             ]);
 
+            try {
+                $booking->reserveSlots();
+            } catch (UniqueConstraintViolationException) {
+                throw new SlotNotAvailableException('Maaf, slot yang dipilih baru saja dipesan pengguna lain.');
+            }
+
             return $booking->load('field');
         });
     }
@@ -113,8 +129,9 @@ class BookingService
     {
         $timezone = config('app.timezone', 'Asia/Jakarta');
         $now = now($timezone);
+        $pendingOrderIds = [];
 
-        return DB::transaction(function () use ($booking, $actor, $timezone, $now): Booking {
+        $cancelled = DB::transaction(function () use ($booking, $actor, $timezone, $now, &$pendingOrderIds): Booking {
             $lockedBooking = Booking::query()->lockForUpdate()->findOrFail($booking->id);
 
             if (! in_array($lockedBooking->status, [BookingStatus::Pending, BookingStatus::Paid], true)) {
@@ -132,17 +149,35 @@ class BookingService
                 }
             }
 
+            $previousStatus = $lockedBooking->status->value;
+            $pendingOrderIds = $lockedBooking->payments()
+                ->where('status', PaymentStatus::Pending->value)
+                ->pluck('order_id')
+                ->all();
+
             $lockedBooking->update([
                 'status' => BookingStatus::Cancelled,
                 'cancelled_at' => $now,
             ]);
+            $lockedBooking->releaseSlots();
 
             $lockedBooking->payments()
                 ->where('status', PaymentStatus::Pending->value)
                 ->update(['status' => PaymentStatus::Failed->value]);
 
+            Log::info('Booking cancelled', [
+                'booking_code' => $lockedBooking->booking_code,
+                'previous_status' => $previousStatus,
+                'actor_id' => $actor->id,
+                'actor_role' => $actor->role?->value,
+            ]);
+
             return $lockedBooking->fresh(['field', 'latestPayment']);
         });
+
+        $this->paymentService->expireOrCancelRemoteTransactions($pendingOrderIds, 'cancel');
+
+        return $cancelled;
     }
 
     private function generateBookingCode(Carbon $now): string

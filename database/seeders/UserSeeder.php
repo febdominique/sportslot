@@ -11,15 +11,13 @@ class UserSeeder extends Seeder
 {
     public function run(): void
     {
-        User::query()->updateOrCreate(
-            ['email' => 'admin@sportslot.test'],
-            [
-                'name' => 'Admin SportSlot',
-                'password' => Hash::make('password'),
-                'role' => UserRole::Admin,
-                'email_verified_at' => now(),
-            ]
-        );
+        $admin = User::query()->firstOrNew(['email' => 'admin@sportslot.test']);
+        $admin->forceFill([
+            'name' => 'Admin SportSlot',
+            'password' => Hash::make('password'),
+            'role' => UserRole::Admin,
+            'email_verified_at' => now(),
+        ])->save();
 
         $customers = [
             ['name' => 'Rizky Pratama', 'email' => 'rizky@sportslot.test'],
@@ -28,15 +26,13 @@ class UserSeeder extends Seeder
         ];
 
         foreach ($customers as $customer) {
-            User::query()->updateOrCreate(
-                ['email' => $customer['email']],
-                [
-                    'name' => $customer['name'],
-                    'password' => Hash::make('password'),
-                    'role' => UserRole::Customer,
-                    'email_verified_at' => now(),
-                ]
-            );
+            $user = User::query()->firstOrNew(['email' => $customer['email']]);
+            $user->forceFill([
+                'name' => $customer['name'],
+                'password' => Hash::make('password'),
+                'role' => UserRole::Customer,
+                'email_verified_at' => now(),
+            ])->save();
         }
     }
 }

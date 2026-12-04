@@ -48,6 +48,13 @@ class ProfileController extends Controller
 
         $user = $request->user();
 
+        if ($user->bookings()->exists() || $user->blockedSlots()->exists()) {
+            return Redirect::back()->withErrors(
+                ['password' => 'Akun tidak dapat dihapus karena masih memiliki riwayat booking atau data operasional.'],
+                'userDeletion'
+            );
+        }
+
         Auth::logout();
 
         $user->delete();

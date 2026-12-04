@@ -10,6 +10,7 @@ use App\Models\Field;
 use Carbon\Carbon;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Storage;
 use Illuminate\View\View;
 
@@ -126,22 +127,33 @@ class FieldController extends Controller
 
     public function destroy(Field $field): RedirectResponse
     {
-        if ($field->bookings()->holdingSlot()->exists()) {
-            return back()->with('error', 'Lapangan tidak dapat dihapus karena masih memiliki booking aktif. Nonaktifkan lapangan saja.');
+        $result = DB::transaction(function () use ($field): array {
+            $lockedField = Field::query()->lockForUpdate()->findOrFail($field->id);
+
+            if ($lockedField->bookings()->holdingSlot()->exists()) {
+                return ['deleted' => false, 'message' => 'Lapangan tidak dapat dihapus karena masih memiliki booking aktif. Nonaktifkan lapangan saja.', 'image' => null];
+            }
+
+            if ($lockedField->bookings()->exists()) {
+                return ['deleted' => false, 'message' => 'Lapangan tidak dapat dihapus karena memiliki riwayat booking. Nonaktifkan lapangan saja.', 'image' => null];
+            }
+
+            $imagePath = $lockedField->image;
+            $lockedField->delete();
+
+            return ['deleted' => true, 'message' => 'Lapangan berhasil dihapus.', 'image' => $imagePath];
+        });
+
+        if (! $result['deleted']) {
+            return back()->with('error', $result['message']);
         }
 
-        if ($field->bookings()->exists()) {
-            return back()->with('error', 'Lapangan tidak dapat dihapus karena memiliki riwayat booking. Nonaktifkan lapangan saja.');
+        if ($result['image']) {
+            Storage::disk('public')->delete($result['image']);
         }
-
-        if ($field->image) {
-            Storage::disk('public')->delete($field->image);
-        }
-
-        $field->delete();
 
         return redirect()
             ->route('admin.fields.index')
-            ->with('success', 'Lapangan berhasil dihapus.');
+            ->with('success', $result['message']);
     }
 }

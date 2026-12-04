@@ -84,6 +84,45 @@ class Booking extends Model
         return $this->hasOne(Payment::class)->latestOfMany();
     }
 
+    public function slots(): HasMany
+    {
+        return $this->hasMany(BookingSlot::class);
+    }
+
+    public function reserveSlots(): void
+    {
+        if ($this->booking_date === null) {
+            return;
+        }
+
+        $dateString = $this->booking_date->toDateString();
+        $cursor = Carbon::parse($dateString.' '.$this->start_time);
+        $end = Carbon::parse($dateString.' '.$this->end_time);
+        $now = now();
+        $rows = [];
+
+        while ($cursor->lt($end)) {
+            $rows[] = [
+                'booking_id' => $this->id,
+                'field_id' => $this->field_id,
+                'booking_date' => $dateString,
+                'start_time' => $cursor->format('H:i:s'),
+                'created_at' => $now,
+                'updated_at' => $now,
+            ];
+            $cursor->addHour();
+        }
+
+        if ($rows !== []) {
+            BookingSlot::query()->insert($rows);
+        }
+    }
+
+    public function releaseSlots(): void
+    {
+        $this->slots()->delete();
+    }
+
     public function scopeOverlapping(
         Builder $query,
         CarbonInterface|string $date,

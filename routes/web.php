@@ -36,7 +36,7 @@ Route::middleware('auth')->group(function () {
         ->middleware('can:cancel,booking')
         ->name('bookings.cancel');
     Route::get('/bookings/{booking}/pay', [PaymentController::class, 'show'])
-        ->middleware('can:pay,booking')
+        ->middleware(['can:pay,booking', 'throttle:checkout'])
         ->name('bookings.pay.show');
     Route::post('/bookings/{booking}/pay', [PaymentController::class, 'pay'])
         ->middleware(['can:pay,booking', 'throttle:checkout'])

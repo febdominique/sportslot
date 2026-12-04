@@ -8,21 +8,30 @@ use App\Services\PaymentService;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
+use Illuminate\Support\Facades\Log;
 use Illuminate\View\View;
+use InvalidArgumentException;
+use RuntimeException;
 use Throwable;
 
 class PaymentController extends Controller
 {
-    public function show(Booking $booking, PaymentService $paymentService): View|RedirectResponse
+    public function show(Request $request, Booking $booking, PaymentService $paymentService): View|RedirectResponse
     {
         $booking->load(['field', 'latestPayment']);
 
         try {
             $payment = $paymentService->createSnapToken($booking);
-        } catch (Throwable $exception) {
+        } catch (InvalidArgumentException|RuntimeException $exception) {
             return redirect()
                 ->route('bookings.show', $booking)
                 ->with('error', $exception->getMessage());
+        } catch (Throwable $exception) {
+            $this->logUnexpectedPaymentError($request, $booking, $exception);
+
+            return redirect()
+                ->route('bookings.show', $booking)
+                ->with('error', 'Terjadi kesalahan saat memproses pembayaran. Silakan coba lagi.');
         }
 
         return view('payments.show', [
@@ -35,12 +44,18 @@ class PaymentController extends Controller
     {
         try {
             $payment = $paymentService->createSnapToken($booking);
+        } catch (InvalidArgumentException $exception) {
+            return $this->paymentErrorResponse($request, $exception->getMessage(), 422);
+        } catch (RuntimeException $exception) {
+            return $this->paymentErrorResponse($request, $exception->getMessage(), 502);
         } catch (Throwable $exception) {
-            if ($request->expectsJson()) {
-                return response()->json(['message' => $exception->getMessage()], 422);
-            }
+            $this->logUnexpectedPaymentError($request, $booking, $exception);
 
-            return back()->with('error', $exception->getMessage());
+            return $this->paymentErrorResponse(
+                $request,
+                'Terjadi kesalahan saat memproses pembayaran. Silakan coba lagi.',
+                500
+            );
         }
 
         if ($request->expectsJson()) {
@@ -53,6 +68,25 @@ class PaymentController extends Controller
         return redirect()
             ->route('bookings.pay.show', $booking)
             ->with('snap_token', $payment->snap_token);
+    }
+
+    private function paymentErrorResponse(Request $request, string $message, int $status): JsonResponse|RedirectResponse
+    {
+        if ($request->expectsJson()) {
+            return response()->json(['message' => $message], $status);
+        }
+
+        return back()->with('error', $message);
+    }
+
+    private function logUnexpectedPaymentError(Request $request, Booking $booking, Throwable $exception): void
+    {
+        Log::error('Unexpected payment error', [
+            'booking_code' => $booking->booking_code,
+            'user_id' => $request->user()?->id,
+            'exception' => $exception::class,
+            'error' => $exception->getMessage(),
+        ]);
     }
 
     public function finish(Request $request): View

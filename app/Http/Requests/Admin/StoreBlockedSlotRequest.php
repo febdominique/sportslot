@@ -3,6 +3,7 @@
 namespace App\Http\Requests\Admin;
 
 use App\Models\BlockedSlot;
+use App\Models\Booking;
 use Illuminate\Foundation\Http\FormRequest;
 use Illuminate\Validation\Validator;
 
@@ -72,6 +73,25 @@ class StoreBlockedSlotRequest extends FormRequest
                     $validator->errors()->add(
                         'start_time',
                         'Rentang jam tersebut bertumpang tindih dengan slot blokir yang sudah ada.'
+                    );
+
+                    return;
+                }
+
+                $hasBookingOverlap = Booking::query()
+                    ->where('field_id', $this->integer('field_id'))
+                    ->holdingSlot()
+                    ->overlapping(
+                        (string) $this->input('date'),
+                        (string) $this->input('start_time'),
+                        (string) $this->input('end_time'),
+                    )
+                    ->exists();
+
+                if ($hasBookingOverlap) {
+                    $validator->errors()->add(
+                        'start_time',
+                        'Slot sedang terisi oleh booking aktif. Batalkan booking terlebih dahulu sebelum memblokir slot.'
                     );
                 }
             },

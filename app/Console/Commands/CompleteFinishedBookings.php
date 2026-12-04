@@ -40,6 +40,7 @@ class CompleteFinishedBookings extends Command
                 }
 
                 $booking->update(['status' => BookingStatus::Completed]);
+                $booking->releaseSlots();
                 $completedCount++;
             });
         }
