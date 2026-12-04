@@ -3,6 +3,7 @@
 use App\Enums\BookingStatus;
 use App\Enums\PaymentStatus;
 use App\Models\Booking;
+use App\Models\BookingSlot;
 use App\Models\Payment;
 use App\Notifications\PaymentConfirmed;
 use Illuminate\Foundation\Http\Middleware\ValidateCsrfToken;
@@ -23,7 +24,6 @@ function buildMidtransPayload(
 ): array {
     $serverKey = 'SB-Mid-server-test-key';
     config()->set('midtrans.server_key', $serverKey);
-    config()->set('midtrans.signature_key', $serverKey);
 
     $grossAmount = (string) $payment->gross_amount.'.00';
     $signature = hash('sha512', $payment->order_id.$statusCode.$grossAmount.$serverKey);
@@ -87,7 +87,6 @@ it('rejects Midtrans webhook with invalid, tampered, or missing server key signa
     // Empty server key configured
     $validPayload = buildMidtransPayload($payment, 'settlement');
     config()->set('midtrans.server_key', '');
-    config()->set('midtrans.signature_key', '');
     $this->postJson(route('midtrans.notification'), $validPayload)->assertForbidden();
 
     expect($booking->fresh()->status)->toBe(BookingStatus::Pending)
@@ -269,5 +268,116 @@ it('flags late settlement for admin review and logs warning when booking is alre
     Notification::assertNotSentTo($autoExpiredBooking->user, PaymentConfirmed::class);
     Log::shouldHaveReceived('warning')
         ->withArgs(fn (string $message): bool => str_contains($message, 'Late settlement received'))
+        ->twice();
+});
+
+it('expires and flags pending booking when late settlement arrives after start schedule has passed', function () {
+    Notification::fake();
+    Log::spy();
+
+    $now = Carbon::parse('2026-11-28 19:05:00', 'Asia/Jakarta');
+    Carbon::setTestNow($now);
+
+    $booking = Booking::factory()->pending()->create([
+        'booking_date' => '2026-11-28',
+        'start_time' => '19:00:00',
+        'end_time' => '20:00:00',
+        'total_price' => 160000,
+        'expires_at' => $now->copy()->subMinutes(10),
+    ]);
+    $booking->reserveSlots();
+    $payment = Payment::factory()->pending()->for($booking)->create(['gross_amount' => 160000]);
+
+    expect(BookingSlot::query()->where('booking_id', $booking->id)->count())->toBe(1);
+
+    $this->postJson(route('midtrans.notification'), buildMidtransPayload($payment, 'settlement'))->assertOk();
+
+    expect($payment->fresh()->status)->toBe(PaymentStatus::Settlement)
+        ->and($booking->fresh()->status)->toBe(BookingStatus::Expired)
+        ->and($booking->fresh()->needs_review)->toBeTrue()
+        ->and(BookingSlot::query()->where('booking_id', $booking->id)->count())->toBe(0);
+
+    Notification::assertNotSentTo($booking->user, PaymentConfirmed::class);
+    Log::shouldHaveReceived('warning')
+        ->withArgs(fn (string $message): bool => str_contains($message, 'Late settlement'))
+        ->once();
+});
+
+it('flags needs_review and logs warning when additional or late settlement arrives for paid or completed booking', function () {
+    Notification::fake();
+    Log::spy();
+
+    // Case 1: second pending payment settles while booking is already Paid
+    $paidBooking = Booking::factory()->paid()->create(['total_price' => 150000]);
+    $secondPendingPayment = Payment::factory()->pending()->for($paidBooking)->create(['gross_amount' => 150000]);
+
+    $this->postJson(route('midtrans.notification'), buildMidtransPayload($secondPendingPayment, 'settlement'))->assertOk();
+
+    expect($secondPendingPayment->fresh()->status)->toBe(PaymentStatus::Settlement)
+        ->and($paidBooking->fresh()->status)->toBe(BookingStatus::Paid)
+        ->and($paidBooking->fresh()->needs_review)->toBeTrue();
+
+    // Case 2: late settlement on a Failed payment while booking is Completed
+    $completedBooking = Booking::factory()->completed()->create(['total_price' => 180000]);
+    $failedPayment = Payment::factory()->failed()->for($completedBooking)->create(['gross_amount' => 180000]);
+
+    $this->postJson(route('midtrans.notification'), buildMidtransPayload($failedPayment, 'settlement'))->assertOk();
+
+    expect($failedPayment->fresh()->status)->toBe(PaymentStatus::Settlement)
+        ->and($failedPayment->fresh()->paid_at)->not->toBeNull()
+        ->and($completedBooking->fresh()->status)->toBe(BookingStatus::Completed)
+        ->and($completedBooking->fresh()->needs_review)->toBeTrue();
+
+    // Case 3: late settlement on an Expired payment while booking is Paid
+    $paidBooking2 = Booking::factory()->paid()->create(['total_price' => 120000]);
+    $expiredPayment = Payment::factory()->expired()->for($paidBooking2)->create(['gross_amount' => 120000]);
+
+    $this->postJson(route('midtrans.notification'), buildMidtransPayload($expiredPayment, 'settlement'))->assertOk();
+
+    expect($expiredPayment->fresh()->status)->toBe(PaymentStatus::Settlement)
+        ->and($paidBooking2->fresh()->status)->toBe(BookingStatus::Paid)
+        ->and($paidBooking2->fresh()->needs_review)->toBeTrue();
+
+    Notification::assertNothingSent();
+    Log::shouldHaveReceived('warning')
+        ->withArgs(fn (string $message): bool => str_contains($message, 'already paid or completed booking'))
+        ->times(3);
+});
+
+it('maps refund to Refunded and flags partial_refund and chargeback for manual review', function () {
+    Log::spy();
+
+    // Full refund -> PaymentStatus::Refunded
+    $refundBooking = Booking::factory()->paid()->create(['total_price' => 150000]);
+    $refundPayment = Payment::factory()->settlement()->for($refundBooking)->create(['gross_amount' => 150000]);
+
+    $this->postJson(route('midtrans.notification'), buildMidtransPayload($refundPayment, 'refund'))->assertOk();
+    expect($refundPayment->fresh()->status)->toBe(PaymentStatus::Refunded)
+        ->and($refundPayment->fresh()->raw_response)->toMatchArray(['transaction_status' => 'refund']);
+
+    // Duplicate refund is idempotent
+    $this->postJson(route('midtrans.notification'), buildMidtransPayload($refundPayment, 'refund'))->assertOk();
+    expect($refundPayment->fresh()->status)->toBe(PaymentStatus::Refunded);
+
+    // partial_refund -> needs_review = true, payment remains Settlement
+    $partialRefundBooking = Booking::factory()->paid()->create(['total_price' => 150000]);
+    $partialRefundPayment = Payment::factory()->settlement()->for($partialRefundBooking)->create(['gross_amount' => 150000]);
+
+    $this->postJson(route('midtrans.notification'), buildMidtransPayload($partialRefundPayment, 'partial_refund'))->assertOk();
+    expect($partialRefundPayment->fresh()->status)->toBe(PaymentStatus::Settlement)
+        ->and($partialRefundPayment->fresh()->raw_response)->toMatchArray(['transaction_status' => 'partial_refund'])
+        ->and($partialRefundBooking->fresh()->needs_review)->toBeTrue();
+
+    // chargeback -> needs_review = true, payment remains Settlement
+    $chargebackBooking = Booking::factory()->paid()->create(['total_price' => 150000]);
+    $chargebackPayment = Payment::factory()->settlement()->for($chargebackBooking)->create(['gross_amount' => 150000]);
+
+    $this->postJson(route('midtrans.notification'), buildMidtransPayload($chargebackPayment, 'chargeback'))->assertOk();
+    expect($chargebackPayment->fresh()->status)->toBe(PaymentStatus::Settlement)
+        ->and($chargebackPayment->fresh()->raw_response)->toMatchArray(['transaction_status' => 'chargeback'])
+        ->and($chargebackBooking->fresh()->needs_review)->toBeTrue();
+
+    Log::shouldHaveReceived('warning')
+        ->withArgs(fn (string $message): bool => str_contains($message, 'requires manual review'))
         ->twice();
 });

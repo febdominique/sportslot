@@ -202,7 +202,6 @@ test('Midtrans webhook controller returns 404 for unknown order_id and 500 witho
 
     $serverKey = 'SB-Mid-server-test-key';
     config()->set('midtrans.server_key', $serverKey);
-    config()->set('midtrans.signature_key', $serverKey);
 
     $signature = hash('sha512', 'PAY-UNKNOWN-999200150000.00'.$serverKey);
 
@@ -235,7 +234,6 @@ test('Midtrans webhook rejects gross_amount mismatch and flags late settlement o
 
     $serverKey = 'SB-Mid-server-test-key';
     config()->set('midtrans.server_key', $serverKey);
-    config()->set('midtrans.signature_key', $serverKey);
 
     // 1. Valid signature for tampered gross_amount mismatch against stored payment
     $bookingMismatch = Booking::factory()->pending()->create(['total_price' => 200000]);
@@ -507,4 +505,42 @@ test('admin cannot create or update blocked slot overlapping an active booking b
         ])
         ->assertRedirect(route('admin.blocked-slots.edit', $slot))
         ->assertSessionHasErrors('start_time');
+});
+
+test('Midtrans config drops unused snap_url and signature_key and verifies webhook strictly against server_key', function () {
+    $midtransConfig = require config_path('midtrans.php');
+
+    expect($midtransConfig)->not->toHaveKey('snap_url')
+        ->and($midtransConfig)->not->toHaveKey('signature_key')
+        ->and($midtransConfig)->toHaveKey('server_key');
+
+    config()->set('midtrans.server_key', 'SB-Mid-server-real-key');
+    config()->set('midtrans.signature_key', 'SB-Mid-legacy-signature-key');
+
+    $booking = Booking::factory()->pending()->create(['total_price' => 150000]);
+    $payment = Payment::factory()->pending()->for($booking)->create(['gross_amount' => 150000]);
+
+    // Signature signed with legacy midtrans.signature_key must be rejected
+    $legacySignature = hash('sha512', $payment->order_id.'200150000.00SB-Mid-legacy-signature-key');
+    $this->postJson(route('midtrans.notification'), [
+        'order_id' => $payment->order_id,
+        'status_code' => '200',
+        'gross_amount' => '150000.00',
+        'transaction_status' => 'settlement',
+        'signature_key' => $legacySignature,
+    ])->assertForbidden();
+
+    // Signature signed with midtrans.server_key must succeed
+    Notification::fake();
+    $serverKeySignature = hash('sha512', $payment->order_id.'200150000.00SB-Mid-server-real-key');
+    $this->postJson(route('midtrans.notification'), [
+        'order_id' => $payment->order_id,
+        'status_code' => '200',
+        'gross_amount' => '150000.00',
+        'transaction_status' => 'settlement',
+        'signature_key' => $serverKeySignature,
+    ])->assertOk();
+
+    expect($payment->fresh()->status)->toBe(PaymentStatus::Settlement)
+        ->and($booking->fresh()->status)->toBe(BookingStatus::Paid);
 });

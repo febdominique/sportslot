@@ -12,6 +12,7 @@ use App\Models\Field;
 use App\Models\Payment;
 use App\Notifications\BookingExpired;
 use App\Notifications\PaymentConfirmed;
+use Carbon\Carbon;
 use Illuminate\Database\Eloquent\ModelNotFoundException;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
@@ -28,7 +29,7 @@ class PaymentService
 {
     public function createSnapToken(Booking $booking): Payment
     {
-        return Cache::lock("payment-snap:{$booking->id}", 15)->block(5, function () use ($booking): Payment {
+        return Cache::lock("payment-snap:{$booking->id}", 45)->block(10, function () use ($booking): Payment {
             $now = now(config('app.timezone', 'Asia/Jakarta'));
             $freshBooking = Booking::query()->with(['user', 'field'])->findOrFail($booking->id);
 
@@ -46,8 +47,14 @@ class PaymentService
                 return $existingPending;
             }
 
+            $remainingSeconds = $now->diffInSeconds($freshBooking->expires_at, false);
+
+            if ($remainingSeconds < 60) {
+                throw new InvalidArgumentException('Sisa waktu pembayaran kurang dari 1 menit. Silakan buat booking baru.');
+            }
+
             $orderId = 'PAY-'.$freshBooking->booking_code.'-'.Str::upper(Str::random(4));
-            $remainingMinutes = max(1, (int) ceil($now->diffInSeconds($freshBooking->expires_at, false) / 60));
+            $remainingMinutes = max(1, (int) floor($remainingSeconds / 60));
 
             $payload = [
                 'transaction_details' => [
@@ -103,23 +110,29 @@ class PaymentService
                 throw new RuntimeException('Gagal membuat sesi pembayaran Midtrans. Silakan coba lagi.');
             }
 
-            $payment = DB::transaction(function () use ($freshBooking, $orderId, $response): Payment {
-                $lockedBooking = Booking::query()->lockForUpdate()->findOrFail($freshBooking->id);
-                $txNow = now(config('app.timezone', 'Asia/Jakarta'));
+            try {
+                $payment = DB::transaction(function () use ($freshBooking, $orderId, $response): Payment {
+                    $lockedBooking = Booking::query()->lockForUpdate()->findOrFail($freshBooking->id);
+                    $txNow = now(config('app.timezone', 'Asia/Jakarta'));
 
-                if ($lockedBooking->status !== BookingStatus::Pending || $lockedBooking->expires_at === null || $lockedBooking->expires_at->lte($txNow)) {
-                    throw new InvalidArgumentException('Booking tidak dalam status menunggu pembayaran atau sudah kedaluwarsa.');
-                }
+                    if ($lockedBooking->status !== BookingStatus::Pending || $lockedBooking->expires_at === null || $lockedBooking->expires_at->lte($txNow)) {
+                        throw new InvalidArgumentException('Booking tidak dalam status menunggu pembayaran atau sudah kedaluwarsa.');
+                    }
 
-                return Payment::query()->create([
-                    'booking_id' => $lockedBooking->id,
-                    'order_id' => $orderId,
-                    'snap_token' => (string) $response['token'],
-                    'gross_amount' => $lockedBooking->total_price,
-                    'status' => PaymentStatus::Pending,
-                    'raw_response' => $response,
-                ]);
-            });
+                    return Payment::query()->create([
+                        'booking_id' => $lockedBooking->id,
+                        'order_id' => $orderId,
+                        'snap_token' => (string) $response['token'],
+                        'gross_amount' => $lockedBooking->total_price,
+                        'status' => PaymentStatus::Pending,
+                        'raw_response' => $response,
+                    ]);
+                });
+            } catch (Throwable $exception) {
+                $this->expireOrCancelRemoteTransactions([$orderId], 'cancel');
+
+                throw $exception;
+            }
 
             Log::info('Midtrans Snap token created', [
                 'booking_code' => $freshBooking->booking_code,
@@ -147,7 +160,7 @@ class PaymentService
             'payment_type' => $payload['payment_type'] ?? null,
         ]);
 
-        $signatureSecret = (string) (config('midtrans.signature_key') ?: config('midtrans.server_key'));
+        $signatureSecret = (string) config('midtrans.server_key');
         $expectedSignature = hash('sha512', $orderId.$statusCode.$grossAmount.$signatureSecret);
 
         if ($signatureSecret === '' || $signatureKey === '' || ! hash_equals($expectedSignature, $signatureKey)) {
@@ -156,8 +169,9 @@ class PaymentService
             throw new InvalidSignatureException('Signature webhook tidak valid.');
         }
 
+        $transactionStatus = (string) ($payload['transaction_status'] ?? '');
         $targetStatus = $this->mapMidtransStatus(
-            (string) ($payload['transaction_status'] ?? ''),
+            $transactionStatus,
             (string) ($payload['fraud_status'] ?? '')
         );
 
@@ -166,7 +180,7 @@ class PaymentService
             ->where('payments.order_id', $orderId)
             ->value('bookings.field_id');
 
-        return DB::transaction(function () use ($orderId, $grossAmount, $payload, $targetStatus, $fieldId): Payment {
+        return DB::transaction(function () use ($orderId, $grossAmount, $payload, $transactionStatus, $targetStatus, $fieldId): Payment {
             if ($fieldId !== null) {
                 Field::query()->lockForUpdate()->find($fieldId);
             }
@@ -195,6 +209,19 @@ class PaymentService
             }
 
             if ($targetStatus === null) {
+                if (in_array($transactionStatus, ['partial_refund', 'chargeback'], true)) {
+                    $booking->update(['needs_review' => true]);
+                    $payment->update(['raw_response' => $payload]);
+
+                    Log::warning('Midtrans webhook requires manual review', [
+                        'order_id' => $orderId,
+                        'booking_code' => $booking->booking_code,
+                        'transaction_status' => $transactionStatus,
+                    ]);
+
+                    return $payment->fresh('booking');
+                }
+
                 Log::warning('Midtrans webhook ignored: unmapped status', [
                     'order_id' => $orderId,
                     'transaction_status' => $payload['transaction_status'] ?? null,
@@ -226,12 +253,17 @@ class PaymentService
                 return $payment;
             }
 
-            // Allow late settlement webhook to be recorded and flagged if booking already expired/cancelled.
-            $isLateSettlementOnClosedBooking = $targetStatus === PaymentStatus::Settlement
+            // Allow late settlement webhook to be recorded and flagged if booking is no longer pending.
+            $isLateSettlementOnNonPendingBooking = $targetStatus === PaymentStatus::Settlement
                 && in_array($payment->status, [PaymentStatus::Expired, PaymentStatus::Failed], true)
-                && in_array($booking->status, [BookingStatus::Expired, BookingStatus::Cancelled], true);
+                && in_array($booking->status, [
+                    BookingStatus::Expired,
+                    BookingStatus::Cancelled,
+                    BookingStatus::Paid,
+                    BookingStatus::Completed,
+                ], true);
 
-            if (! $isLateSettlementOnClosedBooking && ! $payment->status->canTransitionTo($targetStatus)) {
+            if (! $isLateSettlementOnNonPendingBooking && ! $payment->status->canTransitionTo($targetStatus)) {
                 Log::warning('Midtrans webhook rejected: invalid status transition', [
                     'order_id' => $orderId,
                     'from' => $payment->status->value,
@@ -242,7 +274,8 @@ class PaymentService
             }
 
             $previousStatus = $payment->status->value;
-            $now = now(config('app.timezone', 'Asia/Jakarta'));
+            $timezone = config('app.timezone', 'Asia/Jakarta');
+            $now = now($timezone);
 
             $payment->update([
                 'status' => $targetStatus,
@@ -253,10 +286,14 @@ class PaymentService
 
             if ($targetStatus === PaymentStatus::Settlement) {
                 if ($booking->status === BookingStatus::Pending) {
-                    $isExpiredWithConflict = $booking->expires_at !== null
+                    $isExpiredUnusable = $booking->expires_at !== null
                         && $booking->expires_at->lte($now)
                         && (
-                            Booking::query()
+                            (
+                                $booking->booking_date !== null
+                                && Carbon::parse($booking->booking_date->toDateString().' '.$booking->start_time, $timezone)->lte($now)
+                            )
+                            || Booking::query()
                                 ->where('field_id', $booking->field_id)
                                 ->whereKeyNot($booking->id)
                                 ->holdingSlot($now)
@@ -268,14 +305,14 @@ class PaymentService
                                 ->exists()
                         );
 
-                    if ($isExpiredWithConflict) {
+                    if ($isExpiredUnusable) {
                         $booking->update([
                             'status' => BookingStatus::Expired,
                             'needs_review' => true,
                         ]);
                         $booking->releaseSlots();
 
-                        Log::warning('Late settlement conflict on expired pending booking', [
+                        Log::warning('Late settlement conflict or past schedule on expired pending booking', [
                             'booking_code' => $booking->booking_code,
                             'order_id' => $orderId,
                             'gross_amount' => $payment->gross_amount,
@@ -303,6 +340,16 @@ class PaymentService
                     $booking->update(['needs_review' => true]);
 
                     Log::warning('Late settlement received for expired or cancelled booking', [
+                        'booking_code' => $booking->booking_code,
+                        'booking_status' => $booking->status->value,
+                        'previous_payment_status' => $previousStatus,
+                        'order_id' => $orderId,
+                        'gross_amount' => $payment->gross_amount,
+                    ]);
+                } elseif (in_array($booking->status, [BookingStatus::Paid, BookingStatus::Completed], true)) {
+                    $booking->update(['needs_review' => true]);
+
+                    Log::warning('Additional settlement received for already paid or completed booking', [
                         'booking_code' => $booking->booking_code,
                         'booking_status' => $booking->status->value,
                         'previous_payment_status' => $previousStatus,
@@ -413,6 +460,7 @@ class PaymentService
             'pending' => PaymentStatus::Pending,
             'deny', 'cancel' => PaymentStatus::Failed,
             'expire' => PaymentStatus::Expired,
+            'refund' => PaymentStatus::Refunded,
             default => null,
         };
     }
