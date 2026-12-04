@@ -5,8 +5,15 @@
 
     <div class="space-y-6">
         <div class="rounded-xl border border-slate-200 bg-white p-5 shadow-sm">
-            <h2 class="text-base font-semibold text-slate-900">Catat Booking Walk-In</h2>
-            <p class="mt-0.5 text-xs text-slate-500">Booking walk-in memblokir slot di jadwal agar tidak dipesan online.</p>
+            <div class="flex flex-wrap items-center justify-between gap-2">
+                <div>
+                    <h2 class="text-base font-semibold text-slate-900">Catat Booking Walk-In</h2>
+                    <p class="mt-0.5 text-xs text-slate-500">Booking walk-in memblokir slot di jadwal agar tidak dipesan online.</p>
+                </div>
+                <a href="{{ route('admin.blocked-slots.index') }}" class="text-xs font-semibold text-emerald-700 hover:underline">
+                    Lihat Blokir Slot &rarr;
+                </a>
+            </div>
 
             @if ($errors->any())
                 <div class="mt-3 rounded-lg border border-rose-200 bg-rose-50 p-3 text-xs text-rose-700">

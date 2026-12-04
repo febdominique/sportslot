@@ -67,34 +67,49 @@
             @endforeach
         </div>
 
-        @php
-            $maxRevenue = max(1, collect($metrics['revenue_series'])->max('revenue'));
-        @endphp
-        <div class="rounded-xl border border-slate-200 bg-white p-5 shadow-sm">
-            <div class="flex items-center justify-between">
-                <div>
-                    <h2 class="text-base font-semibold text-slate-900">Grafik Pendapatan 30 Hari Terakhir</h2>
-                    <p class="text-xs text-slate-500">Booking berstatus Dibayar dan Selesai.</p>
+        <div class="grid gap-6 lg:grid-cols-3">
+            <div class="rounded-xl border border-slate-200 bg-white p-5 shadow-sm lg:col-span-2">
+                <div class="flex items-center justify-between">
+                    <div>
+                        <h2 class="text-base font-semibold text-slate-900">Grafik Pendapatan 30 Hari Terakhir</h2>
+                        <p class="text-xs text-slate-500">Booking berstatus Dibayar dan Selesai.</p>
+                    </div>
                 </div>
+
+                <div class="mt-4 h-64">
+                    <canvas id="revenue-chart" aria-label="Grafik pendapatan 30 hari terakhir"></canvas>
+                </div>
+                <script id="revenue-chart-data" type="application/json">@json($metrics['revenue_series'])</script>
             </div>
 
-            <div class="mt-4 flex h-44 items-end gap-1 border-b border-slate-200 pb-2">
-                @foreach ($metrics['revenue_series'] as $point)
-                    @php
-                        $heightPct = $point['revenue'] > 0 ? max(6, (int) round(($point['revenue'] / $maxRevenue) * 100)) : 2;
-                    @endphp
-                    <div class="group relative flex flex-1 flex-col items-center justify-end h-full">
-                        <div class="w-full rounded-t {{ $point['revenue'] > 0 ? 'bg-emerald-500 group-hover:bg-emerald-600' : 'bg-slate-200' }}"
-                             style="height: {{ $heightPct }}%;"
-                             title="{{ $point['label'] }}: Rp {{ number_format($point['revenue'], 0, ',', '.') }}">
+            <div class="rounded-xl border border-slate-200 bg-white p-5 shadow-sm">
+                <h2 class="text-base font-semibold text-slate-900">Okupansi per Lapangan (Hari Ini)</h2>
+                <p class="text-xs text-slate-500">Slot terbayar, selesai, dan pending aktif.</p>
+
+                <div class="mt-4 space-y-4">
+                    @forelse ($metrics['field_occupancies'] as $fieldOccupancy)
+                        <div>
+                            <div class="flex items-center justify-between text-xs">
+                                <div>
+                                    <span class="font-semibold text-slate-900">{{ $fieldOccupancy['field_name'] }}</span>
+                                    <span class="ml-1 text-slate-500">({{ $fieldOccupancy['sport_type'] }})</span>
+                                </div>
+                                <span class="font-mono font-semibold text-sky-700">
+                                    {{ number_format($fieldOccupancy['occupancy_rate'], 1) }}%
+                                </span>
+                            </div>
+                            <div class="mt-1.5 h-2 w-full overflow-hidden rounded-full bg-slate-100">
+                                <div class="h-full rounded-full bg-sky-500"
+                                     style="width: {{ min(100, $fieldOccupancy['occupancy_rate']) }}%;"></div>
+                            </div>
+                            <div class="mt-1 text-[11px] text-slate-500">
+                                {{ $fieldOccupancy['booked_hours'] }} / {{ $fieldOccupancy['capacity_hours'] }} jam terisi
+                            </div>
                         </div>
-                    </div>
-                @endforeach
-            </div>
-            <div class="mt-2 flex justify-between text-[11px] text-slate-400">
-                <span>{{ $metrics['revenue_series'][0]['label'] ?? '' }}</span>
-                <span>{{ $metrics['revenue_series'][14]['label'] ?? '' }}</span>
-                <span>{{ $metrics['revenue_series'][29]['label'] ?? '' }}</span>
+                    @empty
+                        <p class="text-sm text-slate-500">Belum ada lapangan aktif.</p>
+                    @endforelse
+                </div>
             </div>
         </div>
 

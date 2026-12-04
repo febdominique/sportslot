@@ -1,18 +1,20 @@
 <?php
 
 use App\Enums\BookingStatus;
+use App\Enums\PaymentStatus;
 use App\Models\BlockedSlot;
 use App\Models\Booking;
 use App\Models\Field;
 use App\Models\Payment;
 use App\Models\User;
 
-it('allows admin to filter bookings by status, date, field, and needs_review', function () {
+it('allows admin to filter bookings by status, date, field, needs_review, and search', function () {
     $admin = User::factory()->admin()->create();
     $fieldA = Field::factory()->create(['name' => 'Lapangan Alpha']);
     $fieldB = Field::factory()->create(['name' => 'Lapangan Beta']);
+    $customerA = User::factory()->customer()->create(['name' => 'Budi Santoso']);
 
-    Booking::factory()->paid()->for($fieldA)->create([
+    Booking::factory()->paid()->for($fieldA)->for($customerA)->create([
         'booking_code' => 'SS-FILTER-01',
         'booking_date' => '2026-11-29',
         'needs_review' => true,
@@ -29,10 +31,17 @@ it('allows admin to filter bookings by status, date, field, and needs_review', f
             'field_id' => $fieldA->id,
             'date' => '2026-11-29',
             'needs_review' => '1',
+            'search' => 'Budi',
         ]))
         ->assertOk()
         ->assertSee('SS-FILTER-01')
         ->assertDontSee('SS-FILTER-02');
+
+    $this->actingAs($admin)
+        ->get(route('admin.bookings.index', ['search' => 'SS-FILTER-02']))
+        ->assertOk()
+        ->assertSee('SS-FILTER-02')
+        ->assertDontSee('SS-FILTER-01');
 });
 
 it('shows payment raw_response on admin booking detail and transitions status cleanly', function () {
@@ -47,7 +56,8 @@ it('shows payment raw_response on admin booking detail and transitions status cl
         ->get(route('admin.bookings.show', $booking))
         ->assertOk()
         ->assertSee('PAY-ADMIN-DETAIL-01')
-        ->assertSee('bca');
+        ->assertSee('bca')
+        ->assertSee('Unduh Invoice PDF');
 
     $this->actingAs($admin)
         ->patch(route('admin.bookings.status', $booking), ['status' => BookingStatus::Completed->value])
@@ -64,6 +74,29 @@ it('shows payment raw_response on admin booking detail and transitions status cl
     $this->actingAs($admin)
         ->patch(route('admin.bookings.status', $booking), ['status' => BookingStatus::Cancelled->value])
         ->assertSessionHasErrors('status');
+});
+
+it('allows admin to cancel paid or pending bookings manually and fails pending payments', function () {
+    $admin = User::factory()->admin()->create();
+
+    $paidBooking = Booking::factory()->paid()->create();
+    $pendingBooking = Booking::factory()->pending()->create();
+    $pendingPayment = Payment::factory()->for($pendingBooking)->create([
+        'status' => PaymentStatus::Pending,
+    ]);
+
+    $this->actingAs($admin)
+        ->patch(route('admin.bookings.status', $paidBooking), ['status' => BookingStatus::Cancelled->value])
+        ->assertRedirect(route('admin.bookings.show', $paidBooking));
+
+    $this->actingAs($admin)
+        ->patch(route('admin.bookings.status', $pendingBooking), ['status' => BookingStatus::Cancelled->value])
+        ->assertRedirect(route('admin.bookings.show', $pendingBooking));
+
+    expect($paidBooking->fresh()->status)->toBe(BookingStatus::Cancelled)
+        ->and($paidBooking->fresh()->cancelled_at)->not->toBeNull()
+        ->and($pendingBooking->fresh()->status)->toBe(BookingStatus::Cancelled)
+        ->and($pendingPayment->fresh()->status)->toBe(PaymentStatus::Failed);
 });
 
 it('creates walk-in blocked slot and rejects conflict with active booking', function () {

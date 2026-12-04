@@ -27,7 +27,7 @@ class BookingController extends Controller
         $search = trim((string) $request->query('search', ''));
 
         $bookings = Booking::query()
-            ->with(['user', 'field', 'latestPayment'])
+            ->with(['user:id,name,email', 'field:id,name', 'latestPayment'])
             ->when(in_array($status, BookingStatus::values(), true), fn ($q) => $q->where('status', $status))
             ->when($date !== '', fn ($q) => $q->where('booking_date', $date))
             ->when($fieldId !== '' && ctype_digit($fieldId), fn ($q) => $q->where('field_id', (int) $fieldId))
@@ -56,7 +56,11 @@ class BookingController extends Controller
 
     public function show(Booking $booking): View
     {
-        $booking->load(['user', 'field', 'payments']);
+        $booking->load([
+            'user',
+            'field',
+            'payments' => fn ($query) => $query->latest('id'),
+        ]);
 
         return view('admin.bookings.show', [
             'booking' => $booking,
@@ -73,13 +77,23 @@ class BookingController extends Controller
         if ($target === BookingStatus::Cancelled) {
             $bookingService->cancelBooking($booking, $request->user());
         } else {
-            DB::transaction(function () use ($booking, $target): void {
+            $updated = DB::transaction(function () use ($booking, $target): bool {
                 $locked = Booking::query()->lockForUpdate()->findOrFail($booking->id);
 
-                if ($locked->status->canTransitionTo($target)) {
-                    $locked->update(['status' => $target]);
+                if (! $locked->status->canTransitionTo($target)) {
+                    return false;
                 }
+
+                $locked->update(['status' => $target]);
+
+                return true;
             });
+
+            if (! $updated) {
+                return redirect()
+                    ->route('admin.bookings.show', $booking)
+                    ->with('error', 'Status booking tidak dapat diubah karena sudah berubah sebelumnya.');
+            }
         }
 
         return redirect()
@@ -99,15 +113,46 @@ class BookingController extends Controller
     public function walkIn(StoreWalkInBookingRequest $request): RedirectResponse
     {
         $data = $request->validated();
+        $fieldId = (int) $data['field_id'];
+        $date = (string) $data['date'];
+        $startTime = Carbon::parse($data['start_time'])->format('H:i:s');
+        $endTime = Carbon::parse($data['end_time'])->format('H:i:s');
 
-        BlockedSlot::query()->create([
-            'field_id' => (int) $data['field_id'],
-            'date' => $data['date'],
-            'start_time' => Carbon::parse($data['start_time'])->format('H:i:s'),
-            'end_time' => Carbon::parse($data['end_time'])->format('H:i:s'),
-            'reason' => 'Walk-in: '.trim($data['customer_name']),
-            'created_by' => $request->user()->id,
-        ]);
+        $created = DB::transaction(function () use ($request, $data, $fieldId, $date, $startTime, $endTime): bool {
+            Field::query()->lockForUpdate()->findOrFail($fieldId);
+
+            $hasBlockedOverlap = BlockedSlot::query()
+                ->where('field_id', $fieldId)
+                ->overlapping($date, $startTime, $endTime)
+                ->exists();
+
+            $hasBookingOverlap = Booking::query()
+                ->where('field_id', $fieldId)
+                ->holdingSlot()
+                ->overlapping($date, $startTime, $endTime)
+                ->exists();
+
+            if ($hasBlockedOverlap || $hasBookingOverlap) {
+                return false;
+            }
+
+            BlockedSlot::query()->create([
+                'field_id' => $fieldId,
+                'date' => $date,
+                'start_time' => $startTime,
+                'end_time' => $endTime,
+                'reason' => 'Walk-in: '.trim($data['customer_name']),
+                'created_by' => $request->user()->id,
+            ]);
+
+            return true;
+        });
+
+        if (! $created) {
+            return back()
+                ->withErrors(['start_time' => 'Slot sudah terisi atau diblokir oleh transaksi lain.'])
+                ->withInput();
+        }
 
         return redirect()
             ->route('admin.bookings.index')

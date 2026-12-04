@@ -23,16 +23,21 @@ class DashboardService
         $chartStart = $now->copy()->subDays(29)->toDateString();
 
         $paidStatuses = [BookingStatus::Paid->value, BookingStatus::Completed->value];
+        $rangeStart = $chartStart < $monthStart ? $chartStart : $monthStart;
 
-        $todayRevenue = (int) Booking::query()
+        /** @var Collection<string, int> $dailyTotals */
+        $dailyTotals = Booking::query()
             ->whereIn('status', $paidStatuses)
-            ->where('booking_date', $today)
-            ->sum('total_price');
+            ->whereBetween('booking_date', [$rangeStart, $monthEnd])
+            ->selectRaw('booking_date, SUM(total_price) as aggregate')
+            ->groupBy('booking_date')
+            ->pluck('aggregate', 'booking_date')
+            ->mapWithKeys(fn ($value, $key) => [Carbon::parse((string) $key, $timezone)->toDateString() => (int) $value]);
 
-        $monthRevenue = (int) Booking::query()
-            ->whereIn('status', $paidStatuses)
-            ->whereBetween('booking_date', [$monthStart, $monthEnd])
-            ->sum('total_price');
+        $todayRevenue = (int) $dailyTotals->get($today, 0);
+        $monthRevenue = (int) $dailyTotals
+            ->filter(fn (int $amount, string $date) => $date >= $monthStart && $date <= $monthEnd)
+            ->sum();
 
         $rawCounts = Booking::query()
             ->selectRaw('status, COUNT(*) as aggregate')
@@ -48,17 +53,17 @@ class DashboardService
             ];
         }
 
-        $occupancyRate = $this->calculateTodayOccupancy($today, $now);
-        $revenueSeries = $this->buildRevenueSeries($chartStart, $today, $paidStatuses, $timezone);
+        $occupancy = $this->calculateTodayOccupancy($today, $now);
+        $revenueSeries = $this->buildRevenueSeries($chartStart, $today, $dailyTotals, $timezone);
 
         $recentBookings = Booking::query()
-            ->with(['user', 'field'])
+            ->with(['user:id,name,email', 'field:id,name'])
             ->latest('id')
             ->limit(8)
             ->get();
 
         $needsReviewBookings = Booking::query()
-            ->with(['user', 'field'])
+            ->with(['user:id,name,email', 'field:id,name'])
             ->where('needs_review', true)
             ->latest('id')
             ->get();
@@ -66,7 +71,8 @@ class DashboardService
         return [
             'today_revenue' => $todayRevenue,
             'month_revenue' => $monthRevenue,
-            'occupancy_rate' => $occupancyRate,
+            'occupancy_rate' => $occupancy['overall_rate'],
+            'field_occupancies' => $occupancy['per_field'],
             'total_bookings' => array_sum(array_column($statusCounts, 'count')),
             'status_counts' => $statusCounts,
             'revenue_series' => $revenueSeries,
@@ -75,23 +81,36 @@ class DashboardService
         ];
     }
 
-    private function calculateTodayOccupancy(string $today, Carbon $now): float
+    /**
+     * @return array{
+     *     overall_rate: float,
+     *     per_field: list<array{
+     *         field_id: int,
+     *         field_name: string,
+     *         sport_type: string,
+     *         booked_hours: int,
+     *         capacity_hours: int,
+     *         occupancy_rate: float,
+     *     }>
+     * }
+     */
+    private function calculateTodayOccupancy(string $today, Carbon $now): array
     {
-        $activeFields = Field::query()->active()->get(['id', 'open_time', 'close_time']);
-        $totalCapacityHours = 0;
+        $activeFields = Field::query()
+            ->active()
+            ->orderBy('name')
+            ->get(['id', 'name', 'sport_type', 'open_time', 'close_time']);
 
-        foreach ($activeFields as $field) {
-            $open = Carbon::parse($today.' '.$field->open_time);
-            $close = Carbon::parse($today.' '.$field->close_time);
-            $totalCapacityHours += max(0, (int) $open->diffInHours($close));
-        }
-
-        if ($totalCapacityHours === 0) {
-            return 0.0;
+        if ($activeFields->isEmpty()) {
+            return [
+                'overall_rate' => 0.0,
+                'per_field' => [],
+            ];
         }
 
         $todayBookings = Booking::query()
             ->where('booking_date', $today)
+            ->whereIn('field_id', $activeFields->pluck('id'))
             ->where(function ($query) use ($now): void {
                 $query->whereIn('status', [BookingStatus::Paid->value, BookingStatus::Completed->value])
                     ->orWhere(function ($pending) use ($now): void {
@@ -99,33 +118,57 @@ class DashboardService
                             ->where('expires_at', '>', $now);
                     });
             })
-            ->get(['start_time', 'end_time']);
+            ->get(['field_id', 'start_time', 'end_time']);
 
-        $bookedHours = 0;
+        $bookedHoursByField = [];
         foreach ($todayBookings as $booking) {
             $start = Carbon::parse($today.' '.$booking->start_time);
             $end = Carbon::parse($today.' '.$booking->end_time);
-            $bookedHours += max(0, (int) $start->diffInHours($end));
+            $hours = max(0, (int) $start->diffInHours($end));
+            $bookedHoursByField[$booking->field_id] = ($bookedHoursByField[$booking->field_id] ?? 0) + $hours;
         }
 
-        return min(100.0, round(($bookedHours / $totalCapacityHours) * 100, 1));
+        $totalCapacityHours = 0;
+        $totalBookedHours = 0;
+        $perField = [];
+
+        foreach ($activeFields as $field) {
+            $open = Carbon::parse($today.' '.$field->open_time);
+            $close = Carbon::parse($today.' '.$field->close_time);
+            $capacityHours = max(0, (int) $open->diffInHours($close));
+            $bookedHours = min($capacityHours, $bookedHoursByField[$field->id] ?? 0);
+
+            $totalCapacityHours += $capacityHours;
+            $totalBookedHours += $bookedHours;
+
+            $perField[] = [
+                'field_id' => $field->id,
+                'field_name' => $field->name,
+                'sport_type' => $field->sport_type->label(),
+                'booked_hours' => $bookedHours,
+                'capacity_hours' => $capacityHours,
+                'occupancy_rate' => $capacityHours > 0
+                    ? min(100.0, round(($bookedHours / $capacityHours) * 100, 1))
+                    : 0.0,
+            ];
+        }
+
+        $overallRate = $totalCapacityHours > 0
+            ? min(100.0, round(($totalBookedHours / $totalCapacityHours) * 100, 1))
+            : 0.0;
+
+        return [
+            'overall_rate' => $overallRate,
+            'per_field' => $perField,
+        ];
     }
 
     /**
-     * @param  list<string>  $paidStatuses
+     * @param  Collection<string, int>  $dailyTotals
      * @return list<array{date: string, label: string, revenue: int}>
      */
-    private function buildRevenueSeries(string $startDate, string $endDate, array $paidStatuses, string $timezone): array
+    private function buildRevenueSeries(string $startDate, string $endDate, Collection $dailyTotals, string $timezone): array
     {
-        /** @var Collection<string, int> $dailyTotals */
-        $dailyTotals = Booking::query()
-            ->whereIn('status', $paidStatuses)
-            ->whereBetween('booking_date', [$startDate, $endDate])
-            ->selectRaw('booking_date, SUM(total_price) as aggregate')
-            ->groupBy('booking_date')
-            ->pluck('aggregate', 'booking_date')
-            ->mapWithKeys(fn ($value, $key) => [Carbon::parse((string) $key, $timezone)->toDateString() => (int) $value]);
-
         $series = [];
         $cursor = Carbon::parse($startDate, $timezone);
         $end = Carbon::parse($endDate, $timezone);

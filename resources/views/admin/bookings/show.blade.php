@@ -120,12 +120,12 @@
                         </form>
                     @endif
 
-                    @if ($booking->status === \App\Enums\BookingStatus::Paid)
+                    @can('invoice', $booking)
                         <a href="{{ route('bookings.invoice', $booking) }}"
                            class="block w-full rounded-lg bg-slate-900 px-4 py-2.5 text-center text-sm font-semibold text-white hover:bg-slate-800">
                             Unduh Invoice PDF
                         </a>
-                    @endif
+                    @endcan
                 </div>
             </div>
         </div>
