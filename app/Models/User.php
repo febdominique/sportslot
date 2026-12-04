@@ -79,4 +79,9 @@ class User extends Authenticatable
     {
         return $this->role === UserRole::Customer;
     }
+
+    public function homeRouteName(): string
+    {
+        return $this->isAdmin() ? 'admin.dashboard' : 'fields.index';
+    }
 }
