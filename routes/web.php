@@ -1,10 +1,15 @@
 <?php
 
 use App\Http\Controllers\Admin\BlockedSlotController;
-use App\Http\Controllers\Admin\FieldController;
+use App\Http\Controllers\Admin\BookingController as AdminBookingController;
+use App\Http\Controllers\Admin\DashboardController as AdminDashboardController;
+use App\Http\Controllers\Admin\FieldController as AdminFieldController;
 use App\Http\Controllers\Admin\FieldPriceController;
+use App\Http\Controllers\BookingController;
+use App\Http\Controllers\FieldController;
+use App\Http\Controllers\MidtransWebhookController;
+use App\Http\Controllers\PaymentController;
 use App\Http\Controllers\ProfileController;
-use App\Models\Booking;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Route;
 
@@ -17,19 +22,25 @@ Route::get('/dashboard', function (Request $request) {
 })->middleware('auth')->name('dashboard');
 
 Route::middleware('auth')->group(function () {
-    Route::get('/fields', function () {
-        return view('fields.index');
-    })->name('fields.index');
+    Route::get('/fields', [FieldController::class, 'index'])->name('fields.index');
+    Route::get('/fields/{field}', [FieldController::class, 'show'])->name('fields.show');
 
-    Route::get('/bookings', function () {
-        return view('bookings.index');
-    })->name('bookings.index');
-
-    Route::get('/bookings/{booking}', function (Booking $booking) {
-        $booking->load(['field', 'latestPayment']);
-
-        return view('bookings.show', compact('booking'));
-    })->middleware('can:view,booking')->name('bookings.show');
+    Route::get('/bookings', [BookingController::class, 'index'])->name('bookings.index');
+    Route::post('/bookings', [BookingController::class, 'store'])
+        ->middleware('throttle:checkout')
+        ->name('bookings.store');
+    Route::get('/bookings/{booking}', [BookingController::class, 'show'])
+        ->middleware('can:view,booking')
+        ->name('bookings.show');
+    Route::post('/bookings/{booking}/cancel', [BookingController::class, 'cancel'])
+        ->middleware('can:cancel,booking')
+        ->name('bookings.cancel');
+    Route::post('/bookings/{booking}/pay', [PaymentController::class, 'pay'])
+        ->middleware(['can:pay,booking', 'throttle:checkout'])
+        ->name('bookings.pay');
+    Route::get('/bookings/{booking}/invoice', [BookingController::class, 'invoice'])
+        ->middleware('can:invoice,booking')
+        ->name('bookings.invoice');
 
     Route::get('/profile', [ProfileController::class, 'edit'])->name('profile.edit');
     Route::patch('/profile', [ProfileController::class, 'update'])->name('profile.update');
@@ -40,21 +51,25 @@ Route::middleware(['auth', 'role:admin'])
     ->prefix('admin')
     ->name('admin.')
     ->group(function () {
-        Route::get('/', function () {
-            return view('admin.dashboard');
-        })->name('dashboard');
+        Route::get('/', AdminDashboardController::class)->name('dashboard');
 
-        Route::resource('fields', FieldController::class)->except(['show']);
-        Route::patch('/fields/{field}/toggle', [FieldController::class, 'toggle'])->name('fields.toggle');
+        Route::resource('fields', AdminFieldController::class)->except(['show']);
+        Route::patch('/fields/{field}/toggle', [AdminFieldController::class, 'toggle'])->name('fields.toggle');
 
         Route::resource('fields.prices', FieldPriceController::class)
             ->only(['index', 'store', 'update', 'destroy']);
 
         Route::resource('blocked-slots', BlockedSlotController::class)->except(['show']);
 
-        Route::get('/bookings', function () {
-            return view('admin.dashboard', ['section' => 'Kelola Booking']);
-        })->name('bookings.index');
+        Route::get('/bookings', [AdminBookingController::class, 'index'])->name('bookings.index');
+        Route::post('/bookings/walk-in', [AdminBookingController::class, 'walkIn'])->name('bookings.walk-in');
+        Route::get('/bookings/{booking}', [AdminBookingController::class, 'show'])->name('bookings.show');
+        Route::patch('/bookings/{booking}/status', [AdminBookingController::class, 'updateStatus'])->name('bookings.status');
+        Route::patch('/bookings/{booking}/resolve-review', [AdminBookingController::class, 'resolveReview'])->name('bookings.resolve-review');
     });
+
+Route::post('/midtrans/notification', MidtransWebhookController::class)
+    ->middleware('throttle:webhook')
+    ->name('midtrans.notification');
 
 require __DIR__.'/auth.php';
