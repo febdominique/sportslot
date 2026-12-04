@@ -83,7 +83,7 @@
                     Bayar dengan Midtrans
                 </button>
 
-                <p id="snap-payment-error" class="hidden rounded-lg bg-rose-50 p-2.5 text-xs text-rose-700"></p>
+                <p id="snap-payment-error" role="alert" class="hidden rounded-lg bg-rose-50 p-2.5 text-xs text-rose-700"></p>
 
                 <a href="{{ route('bookings.show', $booking) }}"
                    class="block w-full rounded-lg border border-slate-300 bg-white px-4 py-2 text-center text-sm font-medium text-slate-700 hover:bg-slate-50">

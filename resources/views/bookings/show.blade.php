@@ -108,7 +108,7 @@
                        class="block w-full rounded-lg border border-emerald-300 bg-white px-4 py-2 text-center text-xs font-semibold text-emerald-700 hover:bg-emerald-50">
                         Buka Halaman Pembayaran
                     </a>
-                    <p id="payment-error" class="hidden rounded-lg bg-rose-50 p-2.5 text-xs text-rose-700"></p>
+                    <p id="payment-error" role="alert" class="hidden rounded-lg bg-rose-50 p-2.5 text-xs text-rose-700"></p>
                 @endcan
 
                 @can('invoice', $booking)

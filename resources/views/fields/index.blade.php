@@ -9,13 +9,15 @@
     </x-slot>
 
     <div class="space-y-6">
-        <form method="GET" action="{{ route('fields.index') }}" class="flex flex-wrap items-center gap-2 rounded-xl border border-slate-200 bg-white p-4 shadow-sm">
-            <input type="text" name="search" value="{{ $filters['search'] }}"
+        <form method="GET" action="{{ route('fields.index') }}" class="flex flex-col gap-2 rounded-xl border border-slate-200 bg-white p-4 shadow-sm sm:flex-row sm:flex-wrap sm:items-center">
+            <label for="field-search" class="sr-only">Cari nama lapangan</label>
+            <input id="field-search" type="text" name="search" value="{{ $filters['search'] }}"
                 placeholder="Cari nama lapangan..."
                 class="w-full rounded-lg border-slate-300 text-sm shadow-sm focus:border-emerald-500 focus:ring-emerald-500 sm:w-64">
 
-            <select name="sport_type"
-                class="rounded-lg border-slate-300 text-sm shadow-sm focus:border-emerald-500 focus:ring-emerald-500">
+            <label for="field-sport-type" class="sr-only">Jenis olahraga</label>
+            <select id="field-sport-type" name="sport_type"
+                class="w-full rounded-lg border-slate-300 text-sm shadow-sm focus:border-emerald-500 focus:ring-emerald-500 sm:w-48">
                 <option value="">Semua Olahraga</option>
                 @foreach ($sportTypes as $type)
                     <option value="{{ $type->value }}" @selected($filters['sport_type'] === $type->value)>
@@ -24,16 +26,18 @@
                 @endforeach
             </select>
 
-            <button type="submit"
-                class="rounded-lg bg-emerald-600 px-4 py-2 text-sm font-semibold text-white hover:bg-emerald-700">
-                Cari
-            </button>
+            <div class="flex items-center gap-2">
+                <button type="submit"
+                    class="flex-1 rounded-lg bg-emerald-600 px-4 py-2.5 text-sm font-semibold text-white transition hover:bg-emerald-700 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-500 focus-visible:ring-offset-2 sm:flex-none">
+                    Cari
+                </button>
 
-            @if ($filters['search'] !== '' || $filters['sport_type'] !== '')
-                <a href="{{ route('fields.index') }}" class="px-2 text-sm text-slate-500 hover:text-slate-800">
-                    Reset
-                </a>
-            @endif
+                @if ($filters['search'] !== '' || $filters['sport_type'] !== '')
+                    <a href="{{ route('fields.index') }}" class="rounded-lg px-3 py-2.5 text-sm font-medium text-slate-600 hover:bg-slate-100 hover:text-slate-900">
+                        Reset
+                    </a>
+                @endif
+            </div>
         </form>
 
         <div class="grid gap-6 sm:grid-cols-2 lg:grid-cols-3">
@@ -83,7 +87,7 @@
                                 </div>
 
                                 <a href="{{ route('fields.show', $field) }}"
-                                   class="rounded-lg bg-emerald-600 px-3.5 py-2 text-xs font-semibold text-white hover:bg-emerald-700">
+                                   class="rounded-lg bg-emerald-600 px-4 py-2.5 text-xs font-semibold text-white transition hover:bg-emerald-700 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-500 focus-visible:ring-offset-2 sm:text-sm">
                                     Lihat Jadwal
                                 </a>
                             </div>

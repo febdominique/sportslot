@@ -13,7 +13,55 @@
     </x-slot>
 
     <div class="overflow-hidden rounded-xl border border-slate-200 bg-white shadow-sm">
-        <div class="overflow-x-auto">
+        <div class="divide-y divide-slate-200 sm:hidden">
+            @forelse ($bookings as $booking)
+                @php
+                    $badgeClasses = match ($booking->status->badgeColor()) {
+                        'amber' => 'bg-amber-100 text-amber-800',
+                        'emerald' => 'bg-emerald-100 text-emerald-800',
+                        'rose' => 'bg-rose-100 text-rose-800',
+                        'sky' => 'bg-sky-100 text-sky-800',
+                        default => 'bg-slate-100 text-slate-700',
+                    };
+                @endphp
+                <div class="space-y-3 p-4">
+                    <div class="flex items-start justify-between gap-2">
+                        <div>
+                            <div class="font-mono text-xs font-semibold text-slate-500">{{ $booking->booking_code }}</div>
+                            <div class="mt-0.5 font-semibold text-slate-900">{{ $booking->field->name }}</div>
+                            <div class="text-xs text-slate-500">{{ $booking->field->sport_type->label() }}</div>
+                        </div>
+                        <span class="inline-flex shrink-0 rounded-full px-2.5 py-0.5 text-xs font-semibold {{ $badgeClasses }}">
+                            {{ $booking->status->label() }}
+                        </span>
+                    </div>
+
+                    <div class="flex items-center justify-between text-sm">
+                        <div>
+                            <div class="text-slate-900">{{ $booking->booking_date->translatedFormat('d M Y') }}</div>
+                            <div class="font-mono text-xs text-slate-500">
+                                {{ substr($booking->start_time, 0, 5) }} – {{ substr($booking->end_time, 0, 5) }} WIB
+                            </div>
+                        </div>
+                        <div class="font-bold text-emerald-700">
+                            Rp {{ number_format($booking->total_price, 0, ',', '.') }}
+                        </div>
+                    </div>
+
+                    <a href="{{ route('bookings.show', $booking) }}"
+                       class="block w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-center text-xs font-semibold text-slate-700 hover:bg-slate-50">
+                        Lihat Detail
+                    </a>
+                </div>
+            @empty
+                <div class="px-4 py-10 text-center text-sm text-slate-500">
+                    Anda belum memiliki riwayat booking.
+                    <a href="{{ route('fields.index') }}" class="font-semibold text-emerald-700 hover:underline">Cari lapangan sekarang</a>.
+                </div>
+            @endforelse
+        </div>
+
+        <div class="hidden overflow-x-auto sm:block">
             <table class="min-w-full divide-y divide-slate-200 text-sm">
                 <thead class="bg-slate-50 text-left text-xs font-semibold uppercase tracking-wider text-slate-500">
                     <tr>
